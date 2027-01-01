@@ -1,0 +1,28 @@
+# All listed packages use commercial-friendly licenses (MIT / Apache-2.0 / BSD-3-Clause).
+# No AGPL packages (e.g., ultralytics) are included.
+
+fastapi>=0.115.0          # MIT
+uvicorn[standard]>=0.30.0 # BSD-3-Clause
+python-multipart>=0.0.12  # Apache-2.0
+pydantic>=2.7.0           # MIT
+PyYAML>=6.0.1             # MIT
+
+opencv-python>=4.9.0      # Apache-2.0
+numpy>=1.26.0             # BSD-3-Clause
+Pillow>=10.3.0            # HPND / MIT-CMU
+scipy>=1.12.0             # BSD-3-Clause
+
+torch>=2.2.0              # BSD-3-Clause
+torchvision>=0.17.0       # BSD-3-Clause
+transformers>=4.44.0      # Apache-2.0 (supports RT-DETRv2)
+huggingface-hub>=0.24.0   # Apache-2.0
+tensorboard>=2.16.0       # Apache-2.0 (imported by rtdetrv2_pytorch YAMLConfig)
+faster-coco-eval>=1.6.0   # Apache-2.0 (imported by rtdetrv2_pytorch)
+
+supervision>=0.31.0       # MIT
+trackers>=2.0.0           # Apache-2.0 (ByteTrackTracker replacement for sv.ByteTrack)
+easyocr>=1.7.1            # Apache-2.0 (optional OCR engine)
+# pytesseract>=0.3.10     # Apache-2.0 (optional OCR engine if Tesseract binary is installed)
+
+openpyxl>=3.1.2           # MIT
+pandas>=2.2.0             # BSD-3-Clause

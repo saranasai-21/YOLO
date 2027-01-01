@@ -1,0 +1,73 @@
+# Environments, secrets & dependencies
+.venv/
+venv/
+.env
+.env.*
+frontend/node_modules/
+frontend/dist/
+
+# Python, pytest, notebook & training caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+*.cache
+*.log
+*.tmp
+wandb/
+events.out.tfevents*
+
+# Raw datasets, uploads, caches & media
+datasets/
+data/truck_axle_coco/
+data/converted_cache/
+data/uploads/
+data/lorry_frames/
+data/wheel_labels/
+*.dav
+*.mp4
+*.avi
+*.mov
+*.mkv
+*.zip
+*.tar
+*.tar.gz
+
+# Heavy runtime outputs, DB & backups
+outputs/
+artifacts/backups/
+artifacts/db/
+*.db
+*.db-wal
+*.db-shm
+
+# Model weights (>100 MB exceeds GitHub limit & 1 GB free LFS quota)
+*.pt
+*.pth
+*.onnx
+*.engine
+*.tflite
+*.torchscript
+*.safetensors
+*.ckpt
+models/grounding_dino_tiny/
+models/uvh26_rtdetrv2/
+models/rtdetr_repo/
+runs/**/weights/last.pt
+runs/**/weights/epoch*.pt
+
+# Keep compact evaluation reports, charts & metrics tracked
+!models/rfdetr_axle_metrics.json
+!models/rfdetr_axle_confusion_matrix.png
+!models/rfdetr_axle_run/metrics.csv
+!models/rfdetr_axle_run/training_config.json
+!models/roadworks_classifier_metrics.json
+
+# Keep templates, config & docs tracked
+!Hourly Data.xlsx
+!Daily Data.xlsx
+!config.yaml
+!README.md
+!MIGRATION_CHANGELOG.md

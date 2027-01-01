@@ -1,0 +1,272 @@
+# Traffic CCTV Vehicle Counter — Editable Configuration
+# All thresholds, paths, frame skip, timeouts, retries, and class mappings live here.
+
+paths:
+  base_dir: "."
+  models_dir: "models"
+  data_dir: "data"
+  outputs_dir: "outputs"
+  snapshots_dir: "outputs/snapshots"
+  annotated_videos_dir: "outputs/annotated_videos"
+  reports_dir: "outputs/reports"
+  checkpoints_dir: "outputs/checkpoints"
+  survey_template: "Hourly Data.xlsx"
+  daily_template: "Daily Data.xlsx"
+  ground_truth_file: "data/ground_truth.csv"
+  wheel_model_weights: "models/wheel_detector.pt"
+  lorry_frames_dir: "data/lorry_frames"
+  wheel_labels_dir: "data/wheel_labels"
+  local_weights_path: "models/uvh26_rtdetrv2"
+  rtdetr_repo_path: "models/rtdetr_repo/rtdetrv2_pytorch"
+
+survey_metadata:
+  project_name: "Civil Construction Department — Classified Traffic Volume Count"
+  location: ""
+  chainage: ""
+  direction_from: "Origin"
+  direction_to: "Destination"
+  direction_label: "Origin to Destination"
+  weather: "Fine"
+  day_number: 1
+
+model:
+  hf_repo_id: "iisc-aim/UVH-26"
+  variant: "RT-DETRv2-S"
+  weights_filename: "weights/RT-DETRv2-S/UVH-26-MV-RT-DETRv2-S.pth"
+  config_filename: "configs/rtdetrv2_s.yaml"
+  classes_filename: "uvh_classes.txt"
+  device: "auto"  # "auto", "cuda", or "cpu"
+  confidence_threshold: 0.35
+  iou_threshold: 0.45
+  input_size: 640
+  use_fp16_on_gpu: false
+
+video:
+  frame_skip: 2  # Process every Nth frame (1 = every frame, 2 = 2x faster while preserving tracking)
+  visibility_mode: "normal"  # "normal" or "foggy" (dehaze + night boost)
+  foggy_confidence_threshold: 0.24
+  max_display_width: 1280
+  annotated_codec: "mp4v"
+  save_snapshots: true
+  save_annotated_video: false  # Disabled by default to save disk space; keep reports, DB events & snapshots
+  snapshot_padding_ratio: 0.12
+  jpeg_quality: 92
+  default_fps_fallback: 25.0
+
+tracking:
+  tracker_type: "bytetrack"
+  track_thresh: 0.35
+  track_buffer: 30
+  match_thresh: 0.80
+  min_box_area: 200
+  min_track_hits_for_vote: 2
+  min_displacement_px: 30.0
+  min_line_length_px: 40.0
+  line_crossing_buffer_px: 2.0
+  use_three_lines: true
+  three_line_ratios: [0.20, 0.50, 0.80]
+  enable_uturn_counting: true
+  uturn_min_leg_px: 45.0
+  uturn_angle_deg: 135.0
+  uturn_min_hits: 4
+  reconnect_max_frames: 10
+  reconnect_max_dist_px: 55.0
+
+automation:
+  preview_timeout_seconds: 15   # Auto-starts processing if user takes no action within N seconds (0 = manual start)
+  sample_seconds: 10.0          # Initial video window sampled to auto-detect road, flow, line, and timestamp
+  sample_step_frames: 5
+  min_moving_tracks_for_road: 2
+  road_padding_px: 95
+  fallback_line_y_ratio: 0.52
+
+reliability:
+  checkpoint_interval_frames: 250  # Save resumable checkpoint every N processed frames
+  max_retries: 3
+  retry_delay_seconds: 0.5
+  min_free_disk_mb: 500
+  initial_batch_size: 4            # GPU batch size; auto-reduces 4->2->1 on OOM then falls back to CPU
+  max_consecutive_bad_frames: 50
+
+# Mapping from UVH-26 raw model classes (uvh_classes.txt) to the 21 classifications
+# in Classified_Traffic_Volume_Count_Survey-v5.xlsx.
+class_mapping:
+  "Hatchback": "Car, Jeep & Van"
+  "Sedan": "Car, Jeep & Van"
+  "SUV": "Car, Jeep & Van"
+  "MUV": "Car, Jeep & Van"
+  "Van": "Car, Jeep & Van"
+  "Two-wheeler": "2 Wheelers"
+  "Three-wheeler": "3 Wheelers"
+  "Mini-bus": "Minibus"
+  "Tempo-traveller": "Minibus"
+  "Bus": "Bus"
+  "Bicycle": "Cycle"
+  "LCV": "Tata Ace / Pickup"
+  "Truck": "Lorry"
+  "Others": "Others (Pl. Specify)"
+  "Other": "Others (Pl. Specify)"
+
+lorry_categories:
+  - "Lorry"
+
+# Stage-2 side-view wheel/axle detector runs on all commercial/heavy categories below
+axle_check_categories:
+  - "Lorry"
+  - "Tata Ace / Pickup"
+  - "LCV*"
+  - "2-Axle Truck"
+  - "3-Axle Truck"
+  - "4-6 Axle Truck"
+  - "7+ Axle Truck"
+  - "Tractor"
+  - "Tractor Trailer"
+
+# Second-stage 21-class classifier trained on Dataset/ (01_car_jeep_van .. 21_truck)
+commercial_classifier:
+  enabled: true
+  weights_path: "models/roadworks_classifier.pt"
+  metrics_path: "models/roadworks_classifier_metrics.json"
+  min_confidence: 0.70
+  trigger_raw_classes:
+    - "MUV"
+    - "Van"
+    - "Mini-bus"
+    - "Tempo-traveller"
+    - "Bus"
+    - "LCV"
+    - "Truck"
+    - "Others"
+  label_mapping:
+    "01_car_jeep_van": "Car, Jeep & Van"
+    "02_two_wheelers": "2 Wheelers"
+    "03_three_wheelers": "3 Wheelers"
+    "04_minibus": "Minibus"
+    "05_bus": "Bus"
+    "06_cycle": "Cycle"
+    "07_cycle_rickshaw": "Cycle Rickshaw"
+    "08_toll_exempted_car_jeep": "Toll Exempted Car/Jeep"
+    "09_toll_exempted_bus": "Toll Exempted Bus"
+    "10_tata_ace_pickup": "Tata Ace / Pickup"
+    "11_lcv": "LCV*"
+    "12_2_axle_truck": "2-Axle Truck"
+    "13_3_axle_truck": "3-Axle Truck"
+    "14_4_to_6_axle_truck": "4-6 Axle Truck"
+    "15_7_plus_axle_truck": "7+ Axle Truck"
+    "16_tractor": "Tractor"
+    "17_tractor_trailer": "Tractor Trailer"
+    "18_animal_hand_cart": "Animal / Hand Cart"
+    "19_others": "Others (Pl. Specify)"
+    "20_toll_exempted_lcv": "Toll Exempted LCV"
+    "21_truck": "Lorry"
+
+wheel_detection:
+  enabled: true
+  backend: "auto"  # "auto" (trained -> Grounding DINO zero-shot), "trained", or "grounding_dino"
+  confidence_threshold: 0.65
+  nms_iou_threshold: 0.40
+  anamorphic_restore_factor: 1.85  # Restores horizontally squeezed 960x1080 16:9 CCTV frames
+  min_aspect_ratio_side_view: 0.90  # Evaluated on restored aspect ratio
+  min_lorry_box_width_px: 80
+  min_lorry_box_height_px: 45
+  max_frames_per_track: 12
+  min_consistent_readings: 2
+  unverified_label: "Unverified"
+  valid_wheel_positions_one_side: [2, 3, 4, 5, 6, 7, 8]
+  zero_shot:
+    enabled: true
+    model_id: "IDEA-Research/grounding-dino-tiny"  # Apache-2.0 (commercial-friendly)
+    prompt: "wheel . tire ."
+    box_threshold: 0.32
+    text_threshold: 0.25
+    local_cache_dir: "models/grounding_dino_tiny"
+  metrics_path: "models/wheel_detector_metrics.json"
+  checkpoint_path: "models/wheel_detector_checkpoint.pt"
+  training:
+    epochs: 40
+    batch_size: 4
+    learning_rate: 0.0005
+    image_size: 640
+    train_split: 0.70
+    val_split: 0.15
+    seed: 42
+
+ocr:
+  enabled: true
+  engine: "easyocr"
+  languages: ["en"]
+  auto_locate_osd: true
+  multi_frame_count: 6
+  multi_frame_step_seconds: 1.0
+  sample_every_n_seconds: 15.0
+  max_drift_seconds: 5.0
+  max_video_gap_seconds: 10.0
+  unverified_time_label: "Time unverified"
+  datetime_formats:
+    - "%Y-%m-%d %H:%M:%S"
+    - "%d-%m-%Y %H:%M:%S"
+    - "%d/%m/%Y %H:%M:%S"
+    - "%Y/%m/%d %H:%M:%S"
+    - "%d-%m-%Y %I:%M:%S %p"
+    - "%d/%m/%Y %I:%M:%S %p"
+    - "%Y-%m-%d %H:%M"
+    - "%d-%m-%Y %H:%M"
+    - "%d/%m/%Y %H:%M"
+  preprocess_scale: 3.0
+  use_clahe: true
+  allowlist: "0123456789/-: "
+
+intervals:
+  minutes: 15
+  mark_empty_intervals: true
+  mark_partial_intervals: true
+  partial_coverage_tolerance_seconds: 5.0
+
+excel:
+  survey_sheet_name: "Traffic Volume Count"
+  main_sheet_name: "Interval Counts"
+  summary_sheet_name: "Daily Summary"
+  audit_sheet_name: "OCR & Track Audit"
+  processing_log_sheet_name: "Processing Log"
+  columns:
+    - "Date"
+    - "Interval Start"
+    - "Interval End"
+    - "Direction"
+    - "Interval Status"
+    - "OCR Flag"
+    - "Car, Jeep & Van"
+    - "2 Wheelers"
+    - "3 Wheelers"
+    - "Minibus"
+    - "Bus"
+    - "Cycle"
+    - "Cycle Rickshaw"
+    - "Toll Exempted Car/Jeep"
+    - "Toll Exempted Bus"
+    - "Tata Ace / Pickup"
+    - "LCV*"
+    - "2-Axle Truck"
+    - "3-Axle Truck"
+    - "4-6 Axle Truck"
+    - "7+ Axle Truck"
+    - "Tractor"
+    - "Tractor Trailer"
+    - "Animal / Hand Cart"
+    - "Others (Pl. Specify)"
+    - "Toll Exempted LCV"
+    - "Toll Exempted TRUCK"
+    - "Lorry (Unverified)"
+    - "Total Vehicles"
+
+server:
+  host: "127.0.0.1"
+  port: 8000
+
+hygiene:
+  temp_dir_env: "TEMP"               # Store temp/demo/test verification files outside the repo
+  auto_clean_temp_on_exit: true      # Remove session caches and temp outputs on success/failure
+  max_training_checkpoints: 3        # Retain at most N rolling checkpoints (never active model/run)
+  never_delete_active_model: true
+  interrupted_retention_days: 10     # Auto-delete interrupted/failed partial runs within 10 days
+  manual_stop_retention_hours: 24    # Auto-delete manually stopped/cancelled runs the same day

@@ -1,0 +1,272 @@
+{
+  "model": "RFDETRSmall",
+  "resolution": 512,
+  "dataset": "Downloads/Truck (727 images, 36 recording groups, deduplicated)",
+  "best_checkpoint": "C:\\Users\\Sarana Sai Bagadi\\Downloads\\YOLO\\models\\rfdetr_axle_best.pth",
+  "best_source_file": "checkpoint_best_total.pth",
+  "sha256": "856012144cd8fe8446f5cdcc2d7edc7aff7aaf5fb0298a07d013e29da36536cf",
+  "calibrated_threshold": 0.55,
+  "valid_threshold_sweep": [
+    {
+      "thr": 0.25,
+      "exact_acc": 0.935,
+      "box_f1": 0.9876
+    },
+    {
+      "thr": 0.3,
+      "exact_acc": 0.935,
+      "box_f1": 0.9876
+    },
+    {
+      "thr": 0.35,
+      "exact_acc": 0.935,
+      "box_f1": 0.9886
+    },
+    {
+      "thr": 0.4,
+      "exact_acc": 0.9268,
+      "box_f1": 0.9865
+    },
+    {
+      "thr": 0.45,
+      "exact_acc": 0.935,
+      "box_f1": 0.9865
+    },
+    {
+      "thr": 0.5,
+      "exact_acc": 0.935,
+      "box_f1": 0.9865
+    },
+    {
+      "thr": 0.55,
+      "exact_acc": 0.9431,
+      "box_f1": 0.9854
+    }
+  ],
+  "training_seconds": 4005.5,
+  "valid": {
+    "conf_threshold": 0.55,
+    "images_evaluated": 123,
+    "box_precision_iou50": 0.9979,
+    "box_recall_iou50": 0.9733,
+    "box_f1_iou50": 0.9854,
+    "box_tp": 474,
+    "box_fp": 1,
+    "box_fn": 13,
+    "exact_axle_count_accuracy": 0.9431,
+    "off_by_one_accuracy": 0.9837,
+    "macro_precision": 0.9618,
+    "macro_recall": 0.9392,
+    "macro_f1": 0.9479,
+    "weighted_f1": 0.9508,
+    "per_class": {
+      "2-Axle": {
+        "precision": 0.9333,
+        "recall": 1.0,
+        "f1_score": 0.9655,
+        "support": 28
+      },
+      "3-Axle": {
+        "precision": 0.9211,
+        "recall": 0.9722,
+        "f1_score": 0.9459,
+        "support": 36
+      },
+      "4-Axle": {
+        "precision": 1.0,
+        "recall": 0.8824,
+        "f1_score": 0.9375,
+        "support": 17
+      },
+      "5-Axle": {
+        "precision": 0.9167,
+        "recall": 1.0,
+        "f1_score": 0.9565,
+        "support": 11
+      },
+      "6-Axle": {
+        "precision": 1.0,
+        "recall": 0.9474,
+        "f1_score": 0.973,
+        "support": 19
+      },
+      "7+-Axle": {
+        "precision": 1.0,
+        "recall": 0.8333,
+        "f1_score": 0.9091,
+        "support": 12
+      }
+    },
+    "confusion_matrix": [
+      [
+        28,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        1,
+        35,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        2,
+        15,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        11,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        1,
+        18,
+        0
+      ],
+      [
+        1,
+        1,
+        0,
+        0,
+        0,
+        10
+      ]
+    ],
+    "class_labels": [
+      "2-Axle",
+      "3-Axle",
+      "4-Axle",
+      "5-Axle",
+      "6-Axle",
+      "7+-Axle"
+    ]
+  },
+  "test": {
+    "conf_threshold": 0.55,
+    "images_evaluated": 92,
+    "box_precision_iou50": 1.0,
+    "box_recall_iou50": 0.9819,
+    "box_f1_iou50": 0.9909,
+    "box_tp": 325,
+    "box_fp": 0,
+    "box_fn": 6,
+    "exact_axle_count_accuracy": 0.9891,
+    "off_by_one_accuracy": 0.9891,
+    "macro_precision": 0.9928,
+    "macro_recall": 0.9667,
+    "macro_f1": 0.9778,
+    "weighted_f1": 0.9886,
+    "per_class": {
+      "2-Axle": {
+        "precision": 0.9565,
+        "recall": 1.0,
+        "f1_score": 0.9778,
+        "support": 22
+      },
+      "3-Axle": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "support": 40
+      },
+      "4-Axle": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "support": 5
+      },
+      "5-Axle": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "support": 9
+      },
+      "6-Axle": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "support": 11
+      },
+      "7+-Axle": {
+        "precision": 1.0,
+        "recall": 0.8,
+        "f1_score": 0.8889,
+        "support": 5
+      }
+    },
+    "confusion_matrix": [
+      [
+        22,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        40,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        5,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        9,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        11,
+        0
+      ],
+      [
+        1,
+        0,
+        0,
+        0,
+        0,
+        4
+      ]
+    ],
+    "class_labels": [
+      "2-Axle",
+      "3-Axle",
+      "4-Axle",
+      "5-Axle",
+      "6-Axle",
+      "7+-Axle"
+    ]
+  },
+  "confusion_matrix_png": "C:\\Users\\Sarana Sai Bagadi\\Downloads\\YOLO\\models\\rfdetr_axle_confusion_matrix.png"
+}

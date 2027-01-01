@@ -1,0 +1,1000 @@
+{
+  "model_path": "C:\\Users\\Sarana Sai Bagadi\\Downloads\\YOLO\\models\\roadworks_classifier.pt",
+  "model_type": "21-Class convnext_tiny Classifier (Held-out eval + full fit on ALL 775 images)",
+  "backbone": "convnext_tiny",
+  "hyperparameters": {
+    "backbone": "convnext_tiny",
+    "imgsz": 288,
+    "batch_size": 12,
+    "epochs_eval": 26,
+    "freeze_epochs": 4,
+    "lr_head": 0.0008,
+    "lr_body": 8e-05,
+    "weight_decay": 0.05,
+    "dropout": 0.3,
+    "label_smoothing": 0.1,
+    "mixup_alpha": 0.2,
+    "tta": true,
+    "previous_test_acc": 0.4918
+  },
+  "dataset_source": "C:\\Users\\Sarana Sai Bagadi\\Downloads\\YOLO\\Dataset",
+  "backbone_license": "BSD-3-Clause (torchvision)",
+  "wheel_box_labels_found": false,
+  "validation": {
+    "total_valid_images": 775,
+    "counts_per_class": {
+      "01_car_jeep_van": 42,
+      "02_two_wheelers": 36,
+      "03_three_wheelers": 41,
+      "04_minibus": 30,
+      "05_bus": 41,
+      "06_cycle": 62,
+      "07_cycle_rickshaw": 30,
+      "08_toll_exempted_car_jeep": 30,
+      "09_toll_exempted_bus": 30,
+      "10_tata_ace_pickup": 33,
+      "11_lcv": 33,
+      "12_2_axle_truck": 30,
+      "13_3_axle_truck": 38,
+      "14_4_to_6_axle_truck": 39,
+      "15_7_plus_axle_truck": 30,
+      "16_tractor": 55,
+      "17_tractor_trailer": 29,
+      "18_animal_hand_cart": 30,
+      "19_others": 41,
+      "20_toll_exempted_lcv": 30,
+      "21_truck": 45
+    },
+    "root_ignored_files": [],
+    "corrupt_files": [],
+    "exact_duplicates_dropped": [],
+    "near_duplicate_pairs_count": 7
+  },
+  "splits": {
+    "train": 541,
+    "val": 112,
+    "test": 122,
+    "final_full_fit_images": 775
+  },
+  "best_val_accuracy": 0.6696,
+  "best_epoch_selected": 22,
+  "full_fit_epochs": 22,
+  "test_metrics": {
+    "test_samples": 122,
+    "accuracy": 0.6393,
+    "macro_precision": 0.6349,
+    "macro_recall": 0.636,
+    "macro_f1": 0.6195,
+    "weighted_f1": 0.6279,
+    "min_class_score_threshold": 0.5,
+    "tta_enabled": true,
+    "flagged_classes": [
+      "12_2_axle_truck",
+      "13_3_axle_truck",
+      "14_4_to_6_axle_truck",
+      "15_7_plus_axle_truck",
+      "17_tractor_trailer",
+      "21_truck"
+    ],
+    "per_class": {
+      "01_car_jeep_van": {
+        "support": 7,
+        "tp": 5,
+        "fp": 2,
+        "fn": 2,
+        "precision": 0.7143,
+        "recall": 0.7143,
+        "f1": 0.7143,
+        "below_threshold": false
+      },
+      "02_two_wheelers": {
+        "support": 6,
+        "tp": 6,
+        "fp": 3,
+        "fn": 0,
+        "precision": 0.6667,
+        "recall": 1.0,
+        "f1": 0.8,
+        "below_threshold": false
+      },
+      "03_three_wheelers": {
+        "support": 6,
+        "tp": 4,
+        "fp": 2,
+        "fn": 2,
+        "precision": 0.6667,
+        "recall": 0.6667,
+        "f1": 0.6667,
+        "below_threshold": false
+      },
+      "04_minibus": {
+        "support": 5,
+        "tp": 5,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "below_threshold": false
+      },
+      "05_bus": {
+        "support": 5,
+        "tp": 4,
+        "fp": 1,
+        "fn": 1,
+        "precision": 0.8,
+        "recall": 0.8,
+        "f1": 0.8,
+        "below_threshold": false
+      },
+      "06_cycle": {
+        "support": 10,
+        "tp": 9,
+        "fp": 0,
+        "fn": 1,
+        "precision": 1.0,
+        "recall": 0.9,
+        "f1": 0.9474,
+        "below_threshold": false
+      },
+      "07_cycle_rickshaw": {
+        "support": 5,
+        "tp": 3,
+        "fp": 2,
+        "fn": 2,
+        "precision": 0.6,
+        "recall": 0.6,
+        "f1": 0.6,
+        "below_threshold": false
+      },
+      "08_toll_exempted_car_jeep": {
+        "support": 5,
+        "tp": 5,
+        "fp": 1,
+        "fn": 0,
+        "precision": 0.8333,
+        "recall": 1.0,
+        "f1": 0.9091,
+        "below_threshold": false
+      },
+      "09_toll_exempted_bus": {
+        "support": 5,
+        "tp": 2,
+        "fp": 1,
+        "fn": 3,
+        "precision": 0.6667,
+        "recall": 0.4,
+        "f1": 0.5,
+        "below_threshold": false
+      },
+      "10_tata_ace_pickup": {
+        "support": 5,
+        "tp": 3,
+        "fp": 3,
+        "fn": 2,
+        "precision": 0.5,
+        "recall": 0.6,
+        "f1": 0.5455,
+        "below_threshold": false
+      },
+      "11_lcv": {
+        "support": 5,
+        "tp": 5,
+        "fp": 3,
+        "fn": 0,
+        "precision": 0.625,
+        "recall": 1.0,
+        "f1": 0.7692,
+        "below_threshold": false
+      },
+      "12_2_axle_truck": {
+        "support": 5,
+        "tp": 1,
+        "fp": 1,
+        "fn": 4,
+        "precision": 0.5,
+        "recall": 0.2,
+        "f1": 0.2857,
+        "below_threshold": true
+      },
+      "13_3_axle_truck": {
+        "support": 5,
+        "tp": 2,
+        "fp": 5,
+        "fn": 3,
+        "precision": 0.2857,
+        "recall": 0.4,
+        "f1": 0.3333,
+        "below_threshold": true
+      },
+      "14_4_to_6_axle_truck": {
+        "support": 6,
+        "tp": 1,
+        "fp": 1,
+        "fn": 5,
+        "precision": 0.5,
+        "recall": 0.1667,
+        "f1": 0.25,
+        "below_threshold": true
+      },
+      "15_7_plus_axle_truck": {
+        "support": 5,
+        "tp": 2,
+        "fp": 5,
+        "fn": 3,
+        "precision": 0.2857,
+        "recall": 0.4,
+        "f1": 0.3333,
+        "below_threshold": true
+      },
+      "16_tractor": {
+        "support": 9,
+        "tp": 5,
+        "fp": 4,
+        "fn": 4,
+        "precision": 0.5556,
+        "recall": 0.5556,
+        "f1": 0.5556,
+        "below_threshold": false
+      },
+      "17_tractor_trailer": {
+        "support": 5,
+        "tp": 1,
+        "fp": 5,
+        "fn": 4,
+        "precision": 0.1667,
+        "recall": 0.2,
+        "f1": 0.1818,
+        "below_threshold": true
+      },
+      "18_animal_hand_cart": {
+        "support": 5,
+        "tp": 5,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "below_threshold": false
+      },
+      "19_others": {
+        "support": 6,
+        "tp": 4,
+        "fp": 1,
+        "fn": 2,
+        "precision": 0.8,
+        "recall": 0.6667,
+        "f1": 0.7273,
+        "below_threshold": false
+      },
+      "20_toll_exempted_lcv": {
+        "support": 5,
+        "tp": 4,
+        "fp": 2,
+        "fn": 1,
+        "precision": 0.6667,
+        "recall": 0.8,
+        "f1": 0.7273,
+        "below_threshold": false
+      },
+      "21_truck": {
+        "support": 7,
+        "tp": 2,
+        "fp": 2,
+        "fn": 5,
+        "precision": 0.5,
+        "recall": 0.2857,
+        "f1": 0.3636,
+        "below_threshold": true
+      }
+    },
+    "confusion_matrix": [
+      [
+        5,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        6,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        1,
+        0,
+        4,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        5,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        4,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        1,
+        0,
+        0,
+        0,
+        9,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        3,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        5,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0
+      ],
+      [
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        3,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        5,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        2,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        1,
+        1,
+        0,
+        1,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        5,
+        1,
+        0,
+        0,
+        0,
+        1
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        4,
+        1,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        5,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        4,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        4,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        3,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        1,
+        2
+      ]
+    ]
+  },
+  "confusion_matrix_png": "C:\\Users\\Sarana Sai Bagadi\\Downloads\\YOLO\\outputs\\reports\\dataset21_confusion_matrix.png",
+  "training_history": [
+    {
+      "epoch": 1,
+      "train_loss": 2.9003,
+      "val_acc": 0.4286
+    },
+    {
+      "epoch": 2,
+      "train_loss": 2.3625,
+      "val_acc": 0.5179
+    },
+    {
+      "epoch": 3,
+      "train_loss": 2.0717,
+      "val_acc": 0.5357
+    },
+    {
+      "epoch": 4,
+      "train_loss": 1.9819,
+      "val_acc": 0.5268
+    },
+    {
+      "epoch": 5,
+      "train_loss": 1.7767,
+      "val_acc": 0.5536
+    },
+    {
+      "epoch": 6,
+      "train_loss": 1.5468,
+      "val_acc": 0.6161
+    },
+    {
+      "epoch": 7,
+      "train_loss": 1.2414,
+      "val_acc": 0.5625
+    },
+    {
+      "epoch": 8,
+      "train_loss": 1.0249,
+      "val_acc": 0.6161
+    },
+    {
+      "epoch": 9,
+      "train_loss": 1.0331,
+      "val_acc": 0.5804
+    },
+    {
+      "epoch": 10,
+      "train_loss": 0.8619,
+      "val_acc": 0.5982
+    },
+    {
+      "epoch": 11,
+      "train_loss": 0.9571,
+      "val_acc": 0.6161
+    },
+    {
+      "epoch": 12,
+      "train_loss": 0.9385,
+      "val_acc": 0.6518
+    },
+    {
+      "epoch": 13,
+      "train_loss": 0.8955,
+      "val_acc": 0.6071
+    },
+    {
+      "epoch": 14,
+      "train_loss": 0.8842,
+      "val_acc": 0.625
+    },
+    {
+      "epoch": 15,
+      "train_loss": 0.8382,
+      "val_acc": 0.6339
+    },
+    {
+      "epoch": 16,
+      "train_loss": 0.8554,
+      "val_acc": 0.6339
+    },
+    {
+      "epoch": 17,
+      "train_loss": 0.8819,
+      "val_acc": 0.6518
+    },
+    {
+      "epoch": 18,
+      "train_loss": 0.8546,
+      "val_acc": 0.6518
+    },
+    {
+      "epoch": 19,
+      "train_loss": 0.7895,
+      "val_acc": 0.6607
+    },
+    {
+      "epoch": 20,
+      "train_loss": 0.7855,
+      "val_acc": 0.6429
+    },
+    {
+      "epoch": 21,
+      "train_loss": 0.8175,
+      "val_acc": 0.6696
+    },
+    {
+      "epoch": 22,
+      "train_loss": 0.869,
+      "val_acc": 0.6696
+    },
+    {
+      "epoch": 23,
+      "train_loss": 0.7989,
+      "val_acc": 0.6518
+    },
+    {
+      "epoch": 24,
+      "train_loss": 0.8958,
+      "val_acc": 0.6607
+    },
+    {
+      "epoch": 25,
+      "train_loss": 0.8714,
+      "val_acc": 0.6607
+    },
+    {
+      "epoch": 26,
+      "train_loss": 0.7843,
+      "val_acc": 0.6607
+    }
+  ],
+  "full_fit_history": [
+    {
+      "epoch": 1,
+      "train_loss": 2.7559
+    },
+    {
+      "epoch": 2,
+      "train_loss": 2.1976
+    },
+    {
+      "epoch": 3,
+      "train_loss": 1.9628
+    },
+    {
+      "epoch": 4,
+      "train_loss": 1.8746
+    },
+    {
+      "epoch": 5,
+      "train_loss": 1.7098
+    },
+    {
+      "epoch": 6,
+      "train_loss": 1.3715
+    },
+    {
+      "epoch": 7,
+      "train_loss": 1.1822
+    },
+    {
+      "epoch": 8,
+      "train_loss": 1.0773
+    },
+    {
+      "epoch": 9,
+      "train_loss": 0.9831
+    },
+    {
+      "epoch": 10,
+      "train_loss": 0.9812
+    },
+    {
+      "epoch": 11,
+      "train_loss": 0.9547
+    },
+    {
+      "epoch": 12,
+      "train_loss": 0.9453
+    },
+    {
+      "epoch": 13,
+      "train_loss": 0.9038
+    },
+    {
+      "epoch": 14,
+      "train_loss": 0.8524
+    },
+    {
+      "epoch": 15,
+      "train_loss": 0.8813
+    },
+    {
+      "epoch": 16,
+      "train_loss": 0.9331
+    },
+    {
+      "epoch": 17,
+      "train_loss": 0.8496
+    },
+    {
+      "epoch": 18,
+      "train_loss": 0.8279
+    },
+    {
+      "epoch": 19,
+      "train_loss": 0.8928
+    },
+    {
+      "epoch": 20,
+      "train_loss": 0.9106
+    },
+    {
+      "epoch": 21,
+      "train_loss": 0.9111
+    },
+    {
+      "epoch": 22,
+      "train_loss": 0.8553
+    }
+  ]
+}
