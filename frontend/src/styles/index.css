@@ -14,6 +14,7 @@ body {
   filter: invert(0.92) hue-rotate(180deg);
 }
 .light-theme img,
+.light-theme svg image,
 .light-theme canvas {
   filter: invert(1) hue-rotate(180deg);
 }

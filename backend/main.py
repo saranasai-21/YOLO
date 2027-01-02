@@ -6,6 +6,7 @@ import atexit
 import base64
 from datetime import datetime
 import json
+import logging
 import os
 from pathlib import Path
 import shutil
@@ -20,6 +21,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
+from backend.app.api.surveys import router as surveys_router
 from backend.app.api.v1 import router as v1_router
 from backend.app.database.bootstrap import init_db_and_seed
 
@@ -43,6 +45,7 @@ UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 app = FastAPI(title="ATCC Traffic Intelligence Platform", version="4.0.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 app.include_router(v1_router)
+app.include_router(surveys_router)
 DIST_DIR = FRONTEND_DIR / "dist"
 if (DIST_DIR / "assets").exists():
     app.mount("/assets", StaticFiles(directory=str(DIST_DIR / "assets")), name="assets")
@@ -57,8 +60,10 @@ def _startup_init_db() -> None:
         from backend.app.database.session import SessionLocal
         with SessionLocal() as _sdb:
             purge_expired_runs(_sdb, load_config())
+        from backend.survey_days import RUNNER
+        RUNNER.recover()  # a day that was being counted when the app was closed goes on
     except Exception:
-        pass
+        logging.getLogger(__name__).exception("Start-up check failed")
 
 JOBS: Dict[str, Dict[str, Any]] = {}
 STUDIO_JOBS: Dict[str, Dict[str, Any]] = {}
@@ -335,6 +340,7 @@ def resume_run(run_id: str) -> Dict[str, Any]:
         line_end=tuple(ck["line_end"]) if ck.get("line_end") else None,
         direction=ck.get("direction"), ocr_roi=tuple(ck["ocr_roi"]) if ck.get("ocr_roi") else None,
         road_zone=[tuple(p) for p in ck["road_zone"]] if ck.get("road_zone") else None,
+        counting_lines=[(tuple(a), tuple(b)) for a, b in ck["counting_lines"]] if ck.get("counting_lines") else None,
         run_id=run_id, progress_cb=cb, cancel_event=cancel_ev, resume_checkpoint=ck, skip_auto_setup=True,
     ), run_id=run_id)
     return {"job_id": job_id, "run_id": run_id}
@@ -461,7 +467,18 @@ def studio_status(job_id: str) -> Dict[str, Any]:
 
 
 if __name__ == "__main__":
+    import socket
+    import sys
+
     import uvicorn
+
+    # A second copy would take over the videos that the first one is counting
+    with socket.socket() as _probe:
+        try:
+            _probe.bind((str(cfg.get("server", {}).get("host", "127.0.0.1")), int(cfg.get("server", {}).get("port", 8000))))
+        except OSError:
+            print("The app is already open. Use the window that is already running.")
+            sys.exit(0)
 
     def _cleanup() -> None:
         if cache := os.environ.get("YOLO_RUNTIME_CACHE_DIR"):

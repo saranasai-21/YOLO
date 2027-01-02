@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 from typing import Any, Dict
 
-from sqlalchemy import select
+from sqlalchemy import inspect, select, text
 from sqlalchemy.orm import Session
 
 from backend.app.database.models import (
@@ -31,8 +31,16 @@ def _file_sha_head(p: Path) -> str:
     return h.hexdigest()[:16]
 
 
+def add_new_columns(eng: Any) -> None:
+    """create_all makes new tables, but not a new column in a table that is already there."""
+    if "clock_json" not in {c["name"] for c in inspect(eng).get_columns("cctv_survey_videos")}:
+        with eng.begin() as con:
+            con.execute(text("ALTER TABLE cctv_survey_videos ADD COLUMN clock_json JSON"))
+
+
 def init_db_and_seed() -> Dict[str, Any]:
     Base.metadata.create_all(bind=engine)
+    add_new_columns(engine)
     db: Session = SessionLocal()
     summary = {"imported_runs": 0, "videos_registered": 0, "models_seeded": 0, "datasets_seeded": 0}
     try:

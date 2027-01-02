@@ -66,6 +66,9 @@ class RTDETRv2Detector:
         self.conf_thresh: float = float(mcfg["confidence_threshold"])
         self.iou_thresh: float = float(mcfg["iou_threshold"])
         self.input_size: int = int(mcfg["input_size"])
+        self.big_box_ratio: float = float(mcfg.get("big_box_ratio", 0.35))
+        self.big_box_conf: float = float(mcfg.get("big_box_min_confidence", 0.60))
+        self.use_fp16: bool = bool(mcfg.get("use_fp16_on_gpu", False))
         self.device_pref: str = str(mcfg.get("device", "auto")).lower()
 
         self.max_retries: int = int(rcfg.get("max_retries", 3))
@@ -224,12 +227,15 @@ class RTDETRv2Detector:
         msg = str(exc).lower()
         return "outofmemory" in name or "out of memory" in msg or "cuda error: out of memory" in msg
 
-    def _postprocess_single(self, labels_t, boxes_t, scores_t) -> DetectionResult:
+    def _postprocess_single(self, labels_t, boxes_t, scores_t, frame_area: float = 0.0) -> DetectionResult:
         labels_np = labels_t.detach().cpu().numpy().astype(np.int32)
         boxes_np = boxes_t.detach().cpu().numpy().astype(np.float32)
         scores_np = scores_t.detach().cpu().numpy().astype(np.float32)
 
         mask = scores_np >= self.conf_thresh
+        if frame_area > 0:  # a box over a big part of the picture with low confidence is empty road or glare
+            area = (boxes_np[:, 2] - boxes_np[:, 0]) * (boxes_np[:, 3] - boxes_np[:, 1]) / frame_area
+            mask &= (area <= self.big_box_ratio) | (scores_np >= self.big_box_conf)
         boxes_np = boxes_np[mask]
         scores_np = scores_np[mask]
         labels_np = labels_np[mask]
@@ -271,18 +277,18 @@ class RTDETRv2Detector:
                         h, w = f.shape[:2]
                         resized = cv2.resize(f, sz, interpolation=cv2.INTER_LINEAR)
                         rgb = cv2.cvtColor(resized, cv2.COLOR_BGR2RGB)
-                        t = self.torch.from_numpy(rgb).permute(2, 0, 1).float().div(255.0)
+                        t = self.torch.from_numpy(rgb)
                         tensors.append(t)
                         sizes.append([w, h])
 
-                    im_data = self.torch.stack(tensors, dim=0).to(self.device_str)
+                    im_data = self.torch.stack(tensors, dim=0).to(self.device_str).permute(0, 3, 1, 2).float().div(255.0)
                     orig_size = self.torch.tensor(sizes, dtype=self.torch.int64, device=self.device_str)
 
-                    with self.torch.no_grad():
+                    with self.torch.no_grad(), self.torch.autocast("cuda", dtype=self.torch.float16, enabled=self.use_fp16 and self.device_str == "cuda"):
                         labels, boxes, scores = self.model(im_data, orig_size)
 
                     for bi in range(len(chunk)):
-                        results.append(self._postprocess_single(labels[bi], boxes[bi], scores[bi]))
+                        results.append(self._postprocess_single(labels[bi], boxes[bi], scores[bi], float(sizes[bi][0] * sizes[bi][1])))
                     idx += len(chunk)
                     break
 

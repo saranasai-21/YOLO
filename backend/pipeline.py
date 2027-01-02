@@ -8,6 +8,7 @@ optional Daily Data.xlsx updates.
 
 from __future__ import annotations
 
+from collections import Counter
 from datetime import datetime, timedelta
 import json
 import logging
@@ -20,14 +21,17 @@ import cv2
 import numpy as np
 
 from backend.auto_setup import detect_initial_setup
+from backend.line_approval import LineApproval
 from backend.commercial_classifier import CommercialVehicleClassifier
+from backend.type_decision import REJECTED, TypeDecider, view_quality
 from backend.config_loader import ensure_output_dirs, resolve_path
 from backend.detector import RTDETRv2Detector
 from backend.exporter import export_excel_report, update_daily_data_workbook
 from backend.ocr_timestamp import TimeIntervalManager, TimestampOCR
 from backend.preflight import run_preflight_checks
-from backend.tracker import Point, VehicleTracker
-from backend.video_utils import enhance_frame_for_fog_or_night, is_frame_valid, prepare_video_for_opencv
+from backend.counting_tracker import CountingTracker
+from backend.tracker import Point
+from backend.video_utils import PrefetchCapture, detect_visibility_mode, enhance_frame_for_fog_or_night, is_frame_valid, prepare_video_for_opencv
 from backend.wheel_detector import WheelPositionDetector
 
 logger = logging.getLogger(__name__)
@@ -38,6 +42,35 @@ def _save_json(path: Path, payload: Dict[str, Any]) -> None:
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     tmp.replace(path)
+
+
+def _view(frame: np.ndarray, bbox: Any, pad: float) -> Tuple[np.ndarray, np.ndarray]:
+    """A copy of the vehicle with the road around it, and the box inside that copy."""
+    h, w = frame.shape[:2]
+    x1, y1, x2, y2 = (float(v) for v in bbox)
+    px, py = (x2 - x1) * pad, (y2 - y1) * pad
+    ox, oy = max(0, int(x1 - px)), max(0, int(y1 - py))
+    return frame[oy:min(h, int(y2 + py) + 1), ox:min(w, int(x2 + px) + 1)].copy(), np.array([x1 - ox, y1 - oy, x2 - ox, y2 - oy])
+
+
+def keep_side_view(frame: np.ndarray, st: Any, places: int = 6) -> None:
+    """Keep the clearest picture of a lorry at each place on the road, so its axles can be checked by eye."""
+    h, w = frame.shape[:2]
+    x1, y1, x2, y2 = (float(v) for v in st.last_bbox)
+    if x2 - x1 < 70 or y2 - y1 < 45:
+        return
+    place, q = int((y1 + y2) / 2 / h * places), view_quality(st.last_bbox, st.last_score, frame.shape)
+    if place in st.side_views and st.side_views[place][0] >= q:
+        return
+    px, py = (x2 - x1) * 0.06, (y2 - y1) * 0.06
+    crop = frame[max(0, int(y1 - py)):min(h, int(y2 + py) + 1), max(0, int(x1 - px)):min(w, int(x2 + px) + 1)].copy()
+    st.side_views[place] = (q, crop)
+
+
+def save_side_views(st: Any, out_dir: Path, most: int = 4) -> None:
+    views = sorted(st.side_views.items(), key=lambda v: -v[1][0])[:most]
+    for n, (_, (_, crop)) in enumerate(sorted(views)):
+        cv2.imwrite(str(out_dir / f"side_id{st.track_id}_{n}.jpg"), crop, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
 
 
 def _load_state(cfg: Dict[str, Any], run_id: str) -> Tuple[Path, Dict[str, Any]]:
@@ -95,6 +128,14 @@ def validate_counting_line(
     return True, ""
 
 
+def minute_counts(rows: Any) -> List[List[int]]:
+    """[minute of the video, forward, reverse] from (elapsed seconds, direction) pairs."""
+    out: Dict[int, List[int]] = {}
+    for sec, direction in rows:
+        out.setdefault(int(sec // 60), [0, 0])[1 if str(direction).lower() == "reverse" else 0] += 1
+    return [[m, *v] for m, v in sorted(out.items())]
+
+
 def _log(events: List[Dict[str, Any]], stage: str, severity: str, message: str) -> None:
     events.append({"timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "stage": stage, "severity": severity, "message": message})
 
@@ -108,6 +149,7 @@ class TrafficCountingPipeline:
         self.detector = RTDETRv2Detector(cfg)
         self.wheel_detector = WheelPositionDetector(cfg)
         self.commercial_clf = CommercialVehicleClassifier(cfg)
+        self.decider = TypeDecider(cfg, self.commercial_clf, self.wheel_detector)
         self.ocr = TimestampOCR(cfg)
 
     def _guard_line(self, start: Optional[Point], end: Optional[Point], zone: Optional[List[Point]], w: int, h: int, events: list) -> Tuple[Point, Point]:
@@ -125,34 +167,6 @@ class TrafficCountingPipeline:
             repaired = ((0.0, ym), (float(w), ym))
         _log(events, "CountingLineGuard", "WARN", f"Replaced invalid line ({reason}) with road-spanning line.")
         return repaired
-
-    def _classify_stage2(self, frame: np.ndarray, st: Any, raw_cls: str, cat: str, axle_cats: set, lorry_cats: set, unverified: str, events: list) -> Tuple[str, str, str]:
-        notes: List[str] = []
-        clf = getattr(self, "commercial_clf", None)
-        if clf and clf.is_ready and raw_cls in clf.trigger_raw_classes and st.last_bbox is not None:
-            try:
-                rcat, rconf, rraw = clf.classify_crop(frame, st.last_bbox)
-                if rcat is not None:
-                    cat = rcat
-                    notes.append(f"Clf: {rraw} ({rconf:.2f})")
-            except Exception as exc:
-                _log(events, "CommercialClassifier", "WARN", f"Classifier error: {exc}")
-
-        if cat in axle_cats or raw_cls in {"Truck", "LCV"}:
-            try:
-                w_status = self.wheel_detector.resolve_track_wheel_status(st.wheel_readings, st.wheel_confidences)
-            except Exception:
-                w_status = unverified
-            if w_status.isdigit():
-                wc = int(w_status)
-                axle_cat = self.wheel_detector.map_axle_count_to_category(wc)
-                if axle_cat and (cat in lorry_cats or wc >= 3):
-                    cat = axle_cat
-                tag = "Trained" if self.wheel_detector.active_backend == "trained" else "ZeroShot"
-                notes.append(f"WheelDet({tag}): {wc} pos (1-side)")
-        else:
-            w_status = "N/A"
-        return cat, w_status, " | ".join(notes)
 
     def process_videos(
         self,
@@ -172,15 +186,23 @@ class TrafficCountingPipeline:
         visibility_mode: str = "normal",
         preview_cb: Optional[Callable[[bytes], None]] = None,
         counts_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
+        counting_lines: Optional[List[Tuple[Point, Point]]] = None,
+        approval: Optional[LineApproval] = None,
     ) -> Dict[str, Any]:
         t0 = time.perf_counter()
         run_id = run_id or datetime.now().strftime("run_%Y%m%d_%H%M%S")
         vcfg, rcfg = self.cfg["video"], self.cfg.get("reliability", {})
         vis_mode = (visibility_mode or str(vcfg.get("visibility_mode", "normal"))).lower()
-        is_foggy = vis_mode in ("foggy", "fog", "night")
+        if vis_mode == "auto":  # decided from the first picture of the video
+            v_cap = cv2.VideoCapture(str(video_paths[0]))
+            vis_mode = detect_visibility_mode(v_cap.read()[1])
+            v_cap.release()
+        is_foggy = vis_mode in ("foggy", "fog")
+        night_types = self.commercial_clf.use_night(vis_mode == "night")
         orig_conf_thresh = self.detector.conf_thresh
         if is_foggy:
             self.detector.conf_thresh = float(vcfg.get("foggy_confidence_threshold", 0.24))
+        road_conf_thresh = self.detector.conf_thresh
         last_preview_t = 0.0
         frame_skip = max(1, int(vcfg.get("frame_skip", 1)))
         save_snaps = bool(vcfg.get("save_snapshots", True))
@@ -219,6 +241,8 @@ class TrafficCountingPipeline:
         prev_end_dt: Optional[datetime] = datetime.fromisoformat(ck["prev_video_end_dt"]) if ck.get("prev_video_end_dt") else None
 
         run_status, time_ok_all, time_source = "Complete", True, "OCR Verified"
+        layout: Dict[str, Any] = dict(ck.get("layout") or {})  # road, lines and clock place, for the next video of the same camera
+        self.detector.fallback_events.clear()
 
         try:
             pre = run_preflight_checks(self.cfg, video_paths)
@@ -228,11 +252,18 @@ class TrafficCountingPipeline:
             if not pre["ok"]:
                 raise RuntimeError("Preflight check failed: " + " | ".join(f"{c['name']}: {c['detail']}" for c in pre["checks"] if c["status"] == "error"))
 
-            _log(events, "VisibilityMode", "INFO", f"Mode={vis_mode} (conf_thresh={self.detector.conf_thresh:.2f})")
+            _log(events, "VisibilityMode", "INFO", f"Mode={vis_mode} (conf_thresh={self.detector.conf_thresh:.2f}, type model={'night' if night_types else 'day'})")
             if self.wheel_detector.active_backend == "grounding_dino":
                 _log(events, "WheelDetector", "INFO", f"Auto zero-shot axle detection active ({self.wheel_detector.zs_model_id}, Apache-2.0).")
+            elif self.wheel_detector.active_backend == "rfdetr":
+                _log(events, "WheelDetector", "INFO", f"Trained RF-DETR axle model active ({self.wheel_detector.rfdetr_path.name}).")
             elif not self.wheel_detector.is_ready:
                 _log(events, "WheelDetector", "WARN", f"No wheel detector active; recording '{unverified}' for lorries.")
+
+            if self.commercial_clf.is_ready:
+                _log(events, "TypeClassifier", "INFO", f"Vehicle-type classifier active ({self.commercial_clf.weights_path.name}).")
+            elif self.commercial_clf.enabled:
+                _log(events, "TypeClassifier", "WARN", f"Classifier file missing or unreadable ({self.commercial_clf.weights_path.name}); using detector types only.")
 
             for v_idx in range(start_v_idx, len(video_paths)):
                 if cancel_event and cancel_event.is_set():
@@ -243,6 +274,9 @@ class TrafficCountingPipeline:
                 fps, width, height = float(vinfo["fps"]), int(vinfo["width"]), int(vinfo["height"])
                 total_frames = int(vinfo.get("total_frames", 0) or vinfo.get("frame_count", 0) or 0)
 
+                self.detector.conf_thresh = road_conf_thresh
+                if progress_cb and not resume_checkpoint:
+                    progress_cb(0.0, "Finding the road and the counting lines...")
                 eff_zone, eff_s, eff_e, eff_dir, eff_roi = road_zone, line_start, line_end, direction, ocr_roi
                 auto_dt, auto_ok = None, False
                 if not skip_auto_setup and (eff_s is None or eff_e is None or eff_roi is None):
@@ -275,7 +309,38 @@ class TrafficCountingPipeline:
                     time_source = str(self.cfg.get("ocr", {}).get("unverified_time_label", "Time unverified"))
 
                 time_mgr = TimeIntervalManager(self.cfg, start_dt=start_dt, time_verified=time_verified, previous_video_end_dt=prev_end_dt if time_verified else None)
-                tracker = VehicleTracker(self.cfg, eff_s, eff_e, eff_dir, fps, road_zone=eff_zone)
+                tracker = CountingTracker(self.cfg, eff_s, eff_e, eff_dir, fps, frame_size=(width, height), road_zone=eff_zone, counting_lines=counting_lines)
+                if approval is not None and v_idx == 0 and not resume_checkpoint:
+                    a_cap = cv2.VideoCapture(str(vpath))
+                    a_ok, a_fr = a_cap.read()
+                    a_cap.release()
+                    if a_ok and a_fr is not None:
+                        if progress_cb:
+                            progress_cb(0.0, "Waiting for you to check the counting lines...")
+                        full = [(0.0, 0.0), (width - 1.0, 0.0), (width - 1.0, height - 1.0), (0.0, height - 1.0)]
+                        t_wait = time.perf_counter()
+                        drawn = approval.wait(a_fr, tracker.lines, eff_zone or full, cancel_event)
+                        t0 += time.perf_counter() - t_wait  # waiting is not processing time
+                        if drawn:
+                            counting_lines, eff_zone = drawn
+                            eff_s, eff_e = counting_lines[len(counting_lines) // 2]
+                            tracker = CountingTracker(self.cfg, eff_s, eff_e, eff_dir, fps, frame_size=(width, height), road_zone=eff_zone, counting_lines=counting_lines)
+                        _log(events, "CountingLines", "INFO", ("Approved by the user" if approval.approved else "Started without an answer")
+                             + (", lines changed by hand." if drawn else ", detected lines kept."))
+                        if progress_cb:
+                            progress_cb(0.0, "Starting to count...")
+
+                layout = {
+                    "width": width, "height": height, "counting_lines": [[list(map(float, a)), list(map(float, b))] for a, b in tracker.lines],
+                    "road_zone": [list(map(float, p)) for p in eff_zone] if eff_zone else None,
+                    "ocr_roi": [int(v) for v in eff_roi] if eff_roi else None, "direction": eff_dir,
+                    "approved": bool((approval and approval.approved) or layout.get("approved")),
+                }
+                # Faint boxes matter now: a vehicle behind glare is still followed by its movement
+                self.detector.conf_thresh = min(road_conf_thresh, float(self.cfg["tracking"].get("follow_confidence", 0.20)))
+
+                if resume_checkpoint and v_idx == start_v_idx:  # numbers of the vehicles counted before the stop are taken
+                    tracker.first_id(1 + max((int(r["track_id"]) for r in all_counted if r["video_idx"] == v_idx), default=0))
 
                 # Save lightweight Original + Detected (road zone & 3 lines) thumbnails for Video Library
                 if v_idx == 0:
@@ -311,7 +376,7 @@ class TrafficCountingPipeline:
                         writer = None
                         _log(events, "AnnotatedVideo", "WARN", f"VideoWriter unavailable: {exc}")
 
-                cap = cv2.VideoCapture(str(vpath))
+                cap = PrefetchCapture(str(vpath))
                 if not cap.isOpened():
                     raise RuntimeError(f"Could not open video: {vpath}")
 
@@ -337,13 +402,132 @@ class TrafficCountingPipeline:
                     cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
 
                 start_f = resume_f_idx + 1 if (resume_checkpoint and v_idx == start_v_idx and resume_f_idx >= 0) else 0
-                if start_f > 0:
-                    cap.set(cv2.CAP_PROP_POS_FRAMES, start_f)
+                resumed_at = start_f
+                if start_f > 0:  # go back a little, so vehicles near the line at that moment are not lost
+                    start_f = max(0, start_f - int(30 * fps))
+                    tell = (lambda part: progress_cb(round(min(98.0, 100.0 * resumed_at / max(total_frames, resumed_at)), 1), f"Going back to where it stopped: {part:.0%}")) if progress_cb else None
+                    if any(r.get("video") == vpath_orig.name for r in skipped_ranges) or not cap.skip(start_f, cancel_event, tell):
+                        cap.set(cv2.CAP_PROP_POS_FRAMES, start_f)  # damaged places were jumped over before: only a jump is possible
 
                 f_idx, last_good, bad_cnt, bad_start, bad_jumps = start_f, start_f - 1, 0, None, 0
                 max_bad_jumps = int(rcfg.get("max_bad_gop_jumps", 12))
                 ocr_every = max(1, int(round(self.ocr.sample_every_n_seconds * fps)))
                 b_frames, b_indices, b_target = [], [], max(1, self.detector.batch_size)
+
+                pending: Dict[int, Tuple[Any, Dict[str, Any], datetime]] = {}  # counted, type still provisional
+                settle_frames = int(round(fps * float(self.cfg.get("commercial_classifier", {}).get("settle_seconds", 2.0))))
+
+                def _settle(now_idx: Optional[int]) -> bool:
+                    """Fix the type of counted vehicles that have left (all of them when now_idx is None)."""
+                    changed = False
+                    for tid, (st, rec, dt) in list(pending.items()):
+                        if now_idx is not None and now_idx - st.last_seen_frame <= settle_frames:
+                            continue
+                        del pending[tid]
+                        try:
+                            cat, raw_cls, w_status, note = self.decider.decide(st)
+                            if cat == REJECTED:
+                                all_counted[:] = [r for r in all_counted if r is not rec]
+                                if rec["snapshot_path"]:
+                                    Path(rec["snapshot_path"]).unlink(missing_ok=True)
+                                _log(events, "TypeDecision", "INFO", f"Track #{tid} removed from the count, not a vehicle: {note}")
+                                st.best_view, changed = None, True
+                                continue
+                            if not any(r is rec for r in all_counted):  # looked like a person at first, is a vehicle
+                                all_counted.append(rec)
+                                all_counted.sort(key=lambda r: (r["video_idx"], r["crossed_frame"]))
+                                changed = True
+                            changed |= cat != rec["category"]
+                            rec.update(category=cat, raw_class=raw_cls, wheel_status=w_status, commercial_clf_detail=note, doubt=self.decider.doubt(st, cat))
+                            st.wheel_status = w_status
+                            if cat in axle_cats or cat.startswith(("LCV", "2-", "3-", "4-", "7+")):
+                                save_side_views(st, snap_dir)
+                            if save_snaps and st.best_view is not None:
+                                old = rec["snapshot_path"]
+                                rec["snapshot_path"] = self._save_snapshot(*st.best_view, snap_dir, st.track_id, cat, w_status, dt, time_verified, rec["elapsed_sec"], pad_ratio, jpeg_q)
+                                if old and old != rec["snapshot_path"]:
+                                    Path(old).unlink(missing_ok=True)
+                        except Exception as exc:
+                            _log(events, "TypeDecision", "WARN", f"Track #{tid}: kept first type ({exc})")
+                        st.best_view = None
+                        st.side_views.clear()
+                    return changed
+
+                last_counts_t = 0.0
+
+                def _send_counts(now_idx: int) -> None:
+                    """Live numbers for the screen: totals, types, the chart and the time spent so far."""
+                    nonlocal last_counts_t
+                    last_counts_t = time.monotonic()
+                    fwd = [r for r in all_counted if str(r.get("direction", "forward")).lower() == "forward"]
+                    rev = [r for r in all_counted if str(r.get("direction", "forward")).lower() == "reverse"]
+                    sm = survey_metadata or {}
+                    types = lambda rows: dict(Counter(str(r.get("category", "Others")) for r in rows).most_common())  # noqa: E731
+                    counts_cb({
+                        "job_id": run_id,
+                        "direction_from": str(sm.get("direction_from") or "Origin"),
+                        "direction_to": str(sm.get("direction_to") or "Destination"),
+                        "total": len(all_counted), "forward_total": len(fwd), "reverse_total": len(rev),
+                        "uturns": sum(1 for r in all_counted if r.get("is_uturn")),
+                        "by_forward": types(fwd), "by_reverse": types(rev), "by_total": types(all_counted),
+                        "current_frame": now_idx,
+                        "processing_seconds": round(time.perf_counter() - t0, 1),
+                        "timeline": {
+                            "start_iso": start_dt.isoformat() if time_verified else None,
+                            "done_minutes": round(now_idx / max(fps, 1e-6) / 60.0, 2),
+                            "minutes": minute_counts((float(r.get("elapsed_sec", 0.0)), r.get("direction")) for r in all_counted),
+                        },
+                    })
+
+                if counts_cb is not None:
+                    _send_counts(start_f)
+
+                before_stop = [r for r in all_counted if r["video_idx"] == v_idx] if resumed_at else []
+
+                def _record(st: Any) -> bool:
+                    """Add one counted vehicle, at the time it passed the line."""
+                    cf = int(st.crossed_frame or 0)
+                    if cf < resumed_at:  # seen again after a resume
+                        same = [r for r in before_stop if r["direction"] == st.crossing_direction and abs(r["crossed_frame"] - cf) < 0.6 * fps]
+                        if same:  # each vehicle counted before the stop is met again once; one beside it is a new one
+                            old = min(same, key=lambda r: abs(r["crossed_frame"] - cf))
+                            before_stop[:] = [r for r in before_stop if r is not old]
+                            if old.pop("open", None):  # its type was not final yet: go on with it
+                                old["track_id"] = st.track_id
+                                pending[st.track_id] = (st, old, time_mgr.frame_datetime(int(old["crossed_frame"]), fps))
+                            return False
+                        if cf < resumed_at - 25 * fps:
+                            return False
+                    cross_dt, cross_s = time_mgr.frame_datetime(cf, fps), round(cf / max(fps, 1e-6), 2)
+                    cat, raw_cls, w_status, clf_note = self.decider.decide(st)
+                    on_foot = cat == REJECTED  # held out of the count; final say comes when the track has ended
+                    if on_foot:
+                        cat = str(self.decider.mapping.get(raw_cls, "Other"))
+                    st.wheel_status = w_status
+                    iv_s, _ = time_mgr.interval_bounds(cross_dt)
+                    st.crossed_timestamp_iso = cross_dt.isoformat() if time_verified else f"Elapsed +{cross_s:.1f}s"
+                    st.interval_key = iv_s.isoformat()
+                    snap = ""
+                    if save_snaps and st.best_view is not None and not on_foot:
+                        try:
+                            snap = self._save_snapshot(*st.best_view, snap_dir, st.track_id, cat, w_status, cross_dt, time_verified, cross_s, pad_ratio, jpeg_q)
+                        except Exception as exc:
+                            _log(events, "Snapshot", "WARN", f"Snapshot error: {exc}")
+                    rec_new = {
+                        "video_idx": v_idx, "video": vpath_orig.name, "track_id": st.track_id,
+                        "category": cat, "raw_class": raw_cls, "direction": st.crossing_direction,
+                        "is_uturn": bool(st.is_uturn), "uturn_note": st.uturn_note,
+                        "commercial_clf_detail": clf_note, "wheel_status": w_status,
+                        "crossed_frame": cf, "elapsed_sec": cross_s, "crossed_timestamp_iso": st.crossed_timestamp_iso,
+                        "interval_key": st.interval_key, "snapshot_path": snap, "doubt": self.decider.doubt(st, cat),
+                    }
+                    if not on_foot:
+                        all_counted.append(rec_new)
+                        all_counted.sort(key=lambda r: (r["video_idx"], r["crossed_frame"]))
+                    pending[st.track_id] = (st, rec_new, cross_dt)
+                    if st.is_uturn:
+                        _log(events, "UTurn", "INFO", f"Track #{st.track_id} ({cat}) counted via U-turn: {st.uturn_note}")
+                    return True
 
                 def _flush() -> None:
                     nonlocal total_processed, writer, last_preview_t
@@ -370,64 +554,29 @@ class TrafficCountingPipeline:
                                 _log(events, "TimestampOCR", "WARN", f"OCR error frame {bi}: {exc}")
 
                         active, newly = tracker.update(det, bi)
-                        if self.wheel_detector.is_ready:
-                            for st in active:
-                                if cancel_event and cancel_event.is_set():
-                                    break
-                                if st.last_bbox is not None and len(st.wheel_readings) < self.wheel_detector.max_frames_per_track:
-                                    if st.majority_category() in axle_cats or st.majority_raw_class() in {"Truck", "LCV"}:
-                                        try:
-                                            wc, wconf = self.wheel_detector.detect_wheel_positions_one_side(bf, st.last_bbox)
-                                            if wc is not None:
-                                                st.wheel_readings.append(wc)
-                                                st.wheel_confidences.append(wconf)
-                                        except Exception as exc:
-                                            _log(events, "WheelDetector", "WARN", f"Wheel error: {exc}")
+                        for st in active:
+                            if cancel_event and cancel_event.is_set():
+                                break
+                            if st.last_bbox is None or (st.counted and st.track_id not in pending and st not in newly):
+                                continue  # type already settled
+                            try:
+                                if self.decider.observe(bf, st) and save_snaps:
+                                    st.best_view = _view(bf, st.last_bbox, pad_ratio)
+                                if save_snaps and str(self.decider.mapping.get(st.raw_class_votes[-1], "")) in axle_cats:
+                                    keep_side_view(bf, st)
+                            except Exception as exc:
+                                _log(events, "TypeDecision", "WARN", f"Track #{st.track_id} frame {bi}: {exc}")
 
-                        for st in newly:
-                            if start_f > 0 and (bi - start_f) < 2:
-                                continue
-                            raw_cls = st.majority_raw_class()
-                            cat, w_status, clf_note = self._classify_stage2(bf, st, raw_cls, st.majority_category(), axle_cats, lorry_cats, unverified, events)
-                            st.wheel_status = w_status
-                            iv_s, _ = time_mgr.interval_bounds(cur_dt)
-                            st.crossed_timestamp_iso = cur_dt.isoformat() if time_verified else f"Elapsed +{el_s:.1f}s"
-                            st.interval_key = iv_s.isoformat()
-                            snap = ""
-                            if save_snaps and st.last_bbox is not None:
-                                try:
-                                    snap = self._save_snapshot(bf, st.last_bbox, snap_dir, st.track_id, cat, w_status, cur_dt, time_verified, el_s, pad_ratio, jpeg_q)
-                                except Exception as exc:
-                                    _log(events, "Snapshot", "WARN", f"Snapshot error: {exc}")
-                            all_counted.append({
-                                "video_idx": v_idx, "video": vpath_orig.name, "track_id": st.track_id,
-                                "category": cat, "raw_class": raw_cls, "direction": st.crossing_direction,
-                                "is_uturn": bool(st.is_uturn), "uturn_note": st.uturn_note,
-                                "commercial_clf_detail": clf_note, "wheel_status": w_status,
-                                "crossed_frame": bi, "elapsed_sec": el_s, "crossed_timestamp_iso": st.crossed_timestamp_iso,
-                                "interval_key": st.interval_key, "snapshot_path": snap,
-                            })
-                            if st.is_uturn:
-                                _log(events, "UTurn", "INFO", f"Track #{st.track_id} ({cat}) counted via U-turn: {st.uturn_note}")
+                        if save_snaps:  # a vehicle seen only faintly can still be counted, and then needs a picture to check
+                            for st in tracker.faint:
+                                q = view_quality(st.last_bbox, st.last_score, bf.shape)
+                                if q > st.faint_quality:
+                                    st.faint_quality, st.best_view = q, _view(bf, st.last_bbox, pad_ratio)
 
-                        if counts_cb is not None and (newly or tracker.direction_updates):
-                            from collections import Counter as _Ctr
-                            _fwd = [r for r in all_counted if str(r.get("direction", "forward")).lower() == "forward"]
-                            _rev = [r for r in all_counted if str(r.get("direction", "forward")).lower() == "reverse"]
-                            _sm = survey_metadata or {}
-                            counts_cb({
-                                "job_id": run_id,
-                                "direction_from": str(_sm.get("direction_from") or "Origin"),
-                                "direction_to": str(_sm.get("direction_to") or "Destination"),
-                                "total": len(all_counted),
-                                "forward_total": len(_fwd),
-                                "reverse_total": len(_rev),
-                                "uturns": sum(1 for r in all_counted if r.get("is_uturn")),
-                                "by_forward": dict(_Ctr(str(r.get("category", "Others")) for r in _fwd).most_common()),
-                                "by_reverse": dict(_Ctr(str(r.get("category", "Others")) for r in _rev).most_common()),
-                                "by_total": dict(_Ctr(str(r.get("category", "Others")) for r in all_counted).most_common()),
-                                "current_frame": bi,
-                            })
+                        newly = [st for st in newly if _record(st)]
+                        retyped = _settle(bi)
+                        if counts_cb is not None and (newly or retyped or tracker.direction_updates or time.monotonic() - last_counts_t > 1.0):
+                            _send_counts(bi)
 
                         if tracker.direction_updates:
                             for tid, new_d, note in tracker.direction_updates:
@@ -488,7 +637,7 @@ class TrafficCountingPipeline:
                                     if not ok_j or not is_frame_valid(fr_j):
                                         # Hard reopen decoder if internal H.264 context stayed stuck
                                         cap.release()
-                                        cap = cv2.VideoCapture(str(vpath))
+                                        cap = PrefetchCapture(str(vpath))
                                         cap.set(cv2.CAP_PROP_POS_FRAMES, jump_to)
                                         ok_j, fr_j = cap.read()
                                     bad_jumps += 1
@@ -527,12 +676,17 @@ class TrafficCountingPipeline:
 
                         if f_idx > start_f and f_idx % (ckpt_every * frame_skip) == 0:
                             _flush()
+                            for r in all_counted:
+                                r.pop("open", None)
+                            for _st, r, _dt in pending.values():
+                                r["open"] = True
                             _save_json(ckpt_path, {
                                 "run_id": run_id, "video_paths": [str(p) for p in video_paths], "video_idx": v_idx,
                                 "last_frame_idx": last_good, "total_processed_frames": total_processed,
                                 "all_counted": all_counted, "all_ocr_log": all_ocr_log, "skipped_ranges": skipped_ranges,
                                 "processing_events": events, "video_spans": video_spans, "annotated_videos": annotated_outputs,
-                                "line_start": list(eff_s), "line_end": list(eff_e), "direction": eff_dir,
+                                "line_start": list(eff_s), "line_end": list(eff_e), "direction": eff_dir, "layout": layout,
+                                "counting_lines": [[list(a), list(b)] for a, b in counting_lines] if counting_lines else None,
                                 "ocr_roi": list(eff_roi) if eff_roi else None, "road_zone": [list(p) for p in eff_zone] if eff_zone else None,
                                 "prev_video_end_dt": prev_end_dt.isoformat() if prev_end_dt else None,
                             })
@@ -542,6 +696,11 @@ class TrafficCountingPipeline:
                         f_idx += 1
                     _flush()
                 finally:
+                    for st in tracker.finish():
+                        _record(st)
+                    _settle(None)
+                    if counts_cb is not None:
+                        _send_counts(f_idx)
                     if bad_start is not None:
                         skipped_ranges.append({"video": vpath_orig.name, "frame_start": bad_start, "frame_end": f_idx - 1, "elapsed_start_s": round(bad_start / max(fps, 1e-6), 2), "elapsed_end_s": round((f_idx - 1) / max(fps, 1e-6), 2), "reason": "Corrupted tail frames"})
                     cap.release()
@@ -582,7 +741,7 @@ class TrafficCountingPipeline:
             _save_json(state_path, {
                 "run_meta": run_meta, "video_spans": video_spans, "all_counted": all_counted, "all_ocr_log": all_ocr_log,
                 "skipped_ranges": skipped_ranges, "processing_events": events, "annotated_videos": annotated_outputs,
-                "snapshots_dir": str(snap_dir), "excel_report": str(excel_path),
+                "snapshots_dir": str(snap_dir), "excel_report": str(excel_path), "layout": layout,
             })
             if run_status == "Complete" and ckpt_path.exists():
                 ckpt_path.unlink(missing_ok=True)
@@ -597,9 +756,12 @@ class TrafficCountingPipeline:
             "annotated_videos": annotated_outputs,
             "ocr_flags_count": sum(1 for e in all_ocr_log if e.get("flag") and e["flag"] != "OK"),
             "skipped_ranges_count": len(skipped_ranges),
+            "visibility_mode": vis_mode,
             "wheel_detector_ready": self.wheel_detector.is_ready,
             "wheel_backend": self.wheel_detector.active_backend,
-            "intervals_count": len(intervals),
+            "intervals_count": len(intervals), "layout": layout,
+            "video_start_iso": video_spans[0]["start_dt_iso"] if video_spans and video_spans[0].get("time_verified") else None,
+            "video_seconds": round(sum(float(s["duration_sec"]) for s in video_spans), 1),
         }
         _save_json(rep_dir / f"{run_id}_summary.json", summary)
         if progress_cb:
@@ -614,9 +776,13 @@ class TrafficCountingPipeline:
         crop = frame[max(0, int(y1 - py)):min(h, int(y2 + py)), max(0, int(x1 - px)):min(w, int(x2 + px))].copy()
         if crop.size == 0:
             return ""
-        ts_txt = ts.strftime("%Y-%m-%d %H:%M:%S") if time_ok else f"Elapsed +{el_s:.1f}s"
-        lbl = f"ID:{tid} {cat}" + (f" W:{w_status}" if w_status != "N/A" else "") + f" | {ts_txt}"
-        cv2.putText(crop, lbl, (6, max(20, crop.shape[0] - 8)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 255), 1, cv2.LINE_AA)
+        # Corner marks around the vehicle that was counted: the road around it stays visible, so a blurry one can still be judged
+        ox, oy = max(0, int(x1 - px)), max(0, int(y1 - py))
+        bx1, by1, bx2, by2 = int(x1) - ox - 3, int(y1) - oy - 3, int(x2) - ox + 3, int(y2) - oy + 3
+        arm = max(5, min(bx2 - bx1, by2 - by1) // 6)
+        for cx, cy, sx, sy in ((bx1, by1, 1, 1), (bx2, by1, -1, 1), (bx1, by2, 1, -1), (bx2, by2, -1, -1)):
+            cv2.line(crop, (cx, cy), (cx + sx * arm, cy), (0, 255, 255), 1, cv2.LINE_AA)
+            cv2.line(crop, (cx, cy), (cx, cy + sy * arm), (0, 255, 255), 1, cv2.LINE_AA)
         fname = f"{ts.strftime('%Y%m%d_%H%M%S') if time_ok else f'elapsed_{int(el_s):06d}s'}_id{tid}_{cat.replace('/', '-').replace(' ', '_')}.jpg"
         out = out_dir / fname
         cv2.imwrite(str(out), crop, [int(cv2.IMWRITE_JPEG_QUALITY), q])
@@ -671,9 +837,30 @@ def regenerate_report_with_start_time(cfg: Dict[str, Any], run_id: str, new_star
     _log(state.setdefault("processing_events", []), "RegenerateReport", "INFO", f"Regenerated Excel using {new_start_dt.isoformat()}")
 
     excel_path = Path(state.get("excel_report") or (state_path.parent / f"{run_id}_vehicle_counts.xlsx"))
-    export_excel_report(cfg, excel_path, intervals, state.get("all_counted", []), state.get("all_ocr_log", []), meta, state.get("skipped_ranges", []), state["processing_events"])
+    export_excel_report(cfg, excel_path, intervals, _kept(state), state.get("all_ocr_log", []), meta, state.get("skipped_ranges", []), state["processing_events"])
     _save_json(state_path, state)
     return {"run_id": run_id, "excel_report": str(excel_path), "intervals_count": len(intervals), "time_source": meta["time_source"]}
+
+
+def _kept(state: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Counted vehicles without the ones a reviewer rejected."""
+    return [r for r in state.get("all_counted", []) if not r.get("rejected")]
+
+
+def apply_reviews_to_report(cfg: Dict[str, Any], run_id: str, reviewed: List[Dict[str, Any]]) -> str:
+    """Write reviewed type, direction and rejection into the saved run and rebuild its Excel file."""
+    state_path, state = _load_state(cfg, run_id)
+    recs = {(int(r.get("video_idx", 0)), int(r.get("track_id", 0)), int(r.get("crossed_frame", 0))): r for r in state.get("all_counted", [])}
+    for v in reviewed:
+        rec = recs.get((v["video_idx"], v["track_id"], v["crossed_frame"]))
+        if rec is not None:
+            rec.update(category=v["category"], direction=v["direction"], wheel_status=v["wheel_status"], rejected=v["rejected"])
+    _log(state.setdefault("processing_events", []), "ManualReview", "INFO", f"Excel updated with {len(reviewed)} reviewed vehicle(s).")
+    excel_path = Path(state.get("excel_report") or (state_path.parent / f"{run_id}_vehicle_counts.xlsx"))
+    export_excel_report(cfg, excel_path, _build_intervals(cfg, state.get("video_spans", []), state.get("all_ocr_log", [])), _kept(state),
+                        state.get("all_ocr_log", []), state.get("run_meta", {}), state.get("skipped_ranges", []), state["processing_events"])
+    _save_json(state_path, state)
+    return str(excel_path)
 
 
 def swap_run_directions(cfg: Dict[str, Any], run_id: str) -> Dict[str, Any]:
@@ -690,7 +877,7 @@ def swap_run_directions(cfg: Dict[str, Any], run_id: str) -> Dict[str, Any]:
 
     intervals = _build_intervals(cfg, state.get("video_spans", []), state.get("all_ocr_log", []))
     excel_path = Path(state.get("excel_report") or (state_path.parent / f"{run_id}_vehicle_counts.xlsx"))
-    export_excel_report(cfg, excel_path, intervals, state.get("all_counted", []), state.get("all_ocr_log", []), meta, state.get("skipped_ranges", []), state["processing_events"])
+    export_excel_report(cfg, excel_path, intervals, _kept(state), state.get("all_ocr_log", []), meta, state.get("skipped_ranges", []), state["processing_events"])
     _save_json(state_path, state)
     counted = state.get("all_counted", [])
     return {
@@ -704,4 +891,4 @@ def swap_run_directions(cfg: Dict[str, Any], run_id: str) -> Dict[str, Any]:
 def append_run_to_daily_sheet(cfg: Dict[str, Any], run_id: str, target_path: str | Path | None = None) -> Dict[str, Any]:
     _, state = _load_state(cfg, run_id)
     daily_path = Path(target_path) if target_path else resolve_path(cfg, "daily_template")
-    return {"run_id": run_id, **update_daily_data_workbook(cfg, daily_path, state.get("all_counted", []), state.get("video_spans", []), state.get("run_meta", {}))}
+    return {"run_id": run_id, **update_daily_data_workbook(cfg, daily_path, _kept(state), state.get("video_spans", []), state.get("run_meta", {}))}

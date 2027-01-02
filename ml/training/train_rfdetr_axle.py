@@ -217,8 +217,9 @@ def _save_cm_png(cm: List[List[int]], labels: List[str], out_png: Path, title: s
 def _register_candidate_in_db(ckpt: Path, metrics: Dict[str, Any]) -> None:
     try:
         from backend.app.database.models import ModelVersion
-        from backend.app.database.session import SessionLocal
+        from backend.app.database.session import Base, SessionLocal, engine
         from sqlalchemy import select
+        Base.metadata.create_all(bind=engine)  # creates missing tables only; never drops data
         sha = _compute_sha256(ckpt)
         with SessionLocal() as db:
             m = db.execute(select(ModelVersion).where(ModelVersion.name == "RF-DETR Small Axle Detector")).scalar_one_or_none()
@@ -230,7 +231,7 @@ def _register_candidate_in_db(ckpt: Path, metrics: Dict[str, Any]) -> None:
                     version="v1.0-truck-727",
                     checkpoint_path=str(ckpt),
                     sha256=sha,
-                    dataset_name="Downloads/Truck (727 images, 36 groups, deduplicated)",
+                    dataset_name="Zenodo 17128113 Truck Image Dataset, real images only (727, 36 groups)",
                     status="CANDIDATE",
                     license="Apache-2.0",
                     metrics_json=metrics,
@@ -238,6 +239,7 @@ def _register_candidate_in_db(ckpt: Path, metrics: Dict[str, Any]) -> None:
                 )
                 db.add(m)
             else:
+                m.dataset_name = "Zenodo 17128113 Truck Image Dataset, real images only (727, 36 groups)"
                 m.checkpoint_path = str(ckpt)
                 m.sha256 = sha
                 m.metrics_json = metrics
@@ -263,10 +265,13 @@ def main() -> None:
     print(f"Splits: train=512 (25 groups), valid=123 (5 groups), test=92 (6 groups) | ALL 727 IMAGES USED", flush=True)
 
     epochs = int(os.environ.get("AXLE_EPOCHS", "35"))
-    bs = int(os.environ.get("AXLE_BATCH_SIZE", "1"))
+    bs = int(os.environ.get("AXLE_BATCH_SIZE", "2"))
     grad_accum = max(1, 16 // bs)
 
     model = RFDETRSmall()
+    last = OUTPUT_DIR / "last.ckpt"  # full training state, present after an interrupted run
+    resume = {"resume": str(last)} if last.exists() else {}
+    print(f"Resume: {last if resume else 'no, fresh start'}", flush=True)
     print(f"Config: epochs={epochs} batch_size={bs} grad_accum={grad_accum} (eff_batch={bs*grad_accum}) lr=1e-4 lr_enc=1.5e-4 EMA=True early_stopping=True(patience=10)", flush=True)
     LIVE_STATUS.write_text(json.dumps({"status": "training", "model": "RFDETRSmall", "epochs": epochs, "device": device_name}), encoding="utf-8")
 
@@ -293,6 +298,7 @@ def main() -> None:
         log_per_class_metrics=True,
         seed=42,
         class_names=["axle"],
+        **resume,
     )
 
     # Locate best checkpoint produced by rfdetr
@@ -375,6 +381,8 @@ def main() -> None:
         print(f"{cname:<10} {c['precision']*100:>9.1f}% {c['recall']*100:>9.1f}% {c['f1_score']*100:>9.1f}% {c['support']:>9d}", flush=True)
     print(f"Macro Avg: P={test_final['macro_precision']*100:.1f}% R={test_final['macro_recall']*100:.1f}% F1={test_final['macro_f1']*100:.1f}% | Weighted F1={test_final['weighted_f1']*100:.1f}%", flush=True)
     print(f"Elapsed: {elapsed:.1f}s | Confusion Matrix: {CM_PNG_OUT}", flush=True)
+
+    (OUTPUT_DIR / "last.ckpt").unlink(missing_ok=True)  # finished: next run starts fresh
 
     # Hygiene: remove bulky intermediate rolling checkpoints (keep best + metrics + CM!)
     for pth in OUTPUT_DIR.glob("checkpoint*.pth"):

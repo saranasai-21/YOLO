@@ -43,6 +43,9 @@ class WheelPositionDetector:
         self.zs_cache_dir = resolve_path(cfg, z.get("local_cache_dir", "models/grounding_dino_tiny"))
 
         self.weights_path = resolve_path(cfg, "wheel_model_weights")
+        self.rfdetr_path = resolve_path(cfg, w.get("rfdetr_weights", "models/rfdetr_axle_best.pth"))
+        self.rfdetr_conf = float(w.get("rfdetr_confidence_threshold", 0.25))  # calibrated on valid in Phase 1
+        self.rfdetr = None
         self.metrics_path = resolve_path(cfg, w.get("metrics_path", "models/wheel_detector_metrics.json"))
         self.model = self.zs_processor = self.zs_model = self.torch = None
         self.active_backend, self.device_str, self._zs_attempted = "none", "cpu", False
@@ -51,6 +54,17 @@ class WheelPositionDetector:
     def _load_if_available(self) -> None:
         if not self.enabled:
             return
+        if self.backend_pref in ("auto", "rfdetr") and self.rfdetr_path.exists():
+            try:
+                import torch
+                from rfdetr import RFDETRSmall  # Apache-2.0
+
+                self.torch, self.device_str = torch, ("cuda" if torch.cuda.is_available() else "cpu")
+                self.rfdetr = RFDETRSmall(pretrain_weights=str(self.rfdetr_path))
+                self.active_backend = "rfdetr"
+                return
+            except Exception as exc:
+                logger.warning("RF-DETR axle model failed (%s); falling back.", exc)
         if self.backend_pref in ("auto", "trained") and self.weights_path.exists():
             try:
                 import torch
@@ -98,10 +112,12 @@ class WheelPositionDetector:
 
     @property
     def is_ready(self) -> bool:
-        return self.enabled and (self.model is not None or (self.zs_enabled and self.active_backend == "grounding_dino"))
+        return self.enabled and (self.rfdetr is not None or self.model is not None or (self.zs_enabled and self.active_backend == "grounding_dino"))
 
     @property
     def active_conf_threshold(self) -> float:
+        if self.rfdetr is not None:
+            return self.rfdetr_conf
         return self.conf_thresh if self.model is not None else self.zs_box_thresh
 
     def _restore_scale(self, shape: Tuple[int, ...]) -> float:
@@ -145,6 +161,10 @@ class WheelPositionDetector:
             crop = cv2.resize(crop, (max(crop.shape[1], int(round(crop.shape[1] * scale_x))), crop.shape[0]), interpolation=cv2.INTER_CUBIC)
         ch, cw = crop.shape[:2]
         rgb = cv2.cvtColor(crop, cv2.COLOR_BGR2RGB)
+
+        if self.rfdetr is not None:
+            d = self.rfdetr.predict(Image.fromarray(rgb), threshold=self.rfdetr_conf)
+            return self._collapse_wheel_boxes(d.xyxy, d.confidence, cw, ch, self.rfdetr_conf)
 
         if self.model is not None:
             t = self.torch.from_numpy(rgb).permute(2, 0, 1).float().div(255.0).to(self.device_str)

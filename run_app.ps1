@@ -7,6 +7,18 @@ $ErrorActionPreference = "Continue"
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location -LiteralPath $Root
 
+# A second copy would delete the cache of the one that is running and disturb its counting
+$PortLine = Select-String -LiteralPath (Join-Path $Root "config.yaml") -Pattern '^\s+port:\s*(\d+)' | Select-Object -First 1
+$Port = if ($PortLine) { [int]$PortLine.Matches[0].Groups[1].Value } else { 8000 }
+$Probe = New-Object System.Net.Sockets.TcpClient
+try { $Probe.Connect("127.0.0.1", $Port); $Open = $true } catch { $Open = $false } finally { $Probe.Close() }
+if ($Open) {
+    Write-Host "The app is already open at http://127.0.0.1:$Port. Use the window that is already running." -ForegroundColor Yellow
+    Start-Process "http://127.0.0.1:$Port"
+    Start-Sleep -Seconds 5
+    exit 0
+}
+
 $TempRoot = [System.IO.Path]::GetTempPath()
 $SessionCache = Join-Path $TempRoot "yolo_session_cache_$PID"
 

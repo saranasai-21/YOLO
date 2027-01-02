@@ -65,10 +65,17 @@ class CommercialVehicleClassifier:
         self.backbone_name: str = "resnet18"
         self.device_str = "cpu"
         self.torch = None
+        night = ccfg.get("night_weights_path")
+        self.night_path: Optional[Path] = resolve_path(cfg, night) if night else None
+        self._weights: Dict[bool, Any] = {}
+        self._night = False
         self._load_if_available()
 
     def _load_if_available(self) -> None:
-        if not self.enabled or not self.weights_path.exists():
+        if not self.enabled:
+            return
+        if not self.weights_path.exists():
+            logger.warning("Vehicle-type classifier file is missing (%s); using detector types only.", self.weights_path)
             return
         try:
             import torch
@@ -101,9 +108,39 @@ class CommercialVehicleClassifier:
             logger.warning("Could not load commercial classifier %s: %s", self.weights_path, exc)
             self.model = None
 
+    def use_night(self, night: bool) -> bool:
+        """Switch between the day and the night weights. Returns True when the night weights are in use."""
+        night = bool(night and self.model is not None and self.night_path and self.night_path.exists())
+        if self.model is None or night == self._night:
+            return self._night
+        if night not in self._weights:
+            path = self.night_path if night else self.weights_path
+            ckpt = self.torch.load(str(path), map_location=self.device_str, weights_only=False)
+            if list(ckpt.get("class_names", [])) != self.class_names or ckpt.get("backbone") != self.backbone_name:
+                logger.warning("Night type model does not match the day model; keeping the day model.")
+                return self._night
+            self._weights[night] = ckpt["model_state_dict"]
+        self.model.load_state_dict(self._weights[night])
+        self._night = night
+        return night
+
     @property
     def is_ready(self) -> bool:
         return self.enabled and self.model is not None
+
+    def predict_probs(self, frame_bgr: np.ndarray, bbox_xyxy: np.ndarray) -> Optional[np.ndarray]:
+        """Probability for every class, or None when the box is too small."""
+        if not self.is_ready or bbox_xyxy is None:
+            return None
+        h, w = frame_bgr.shape[:2]
+        x1, y1, x2, y2 = [int(round(float(v))) for v in bbox_xyxy]
+        x1, y1, x2, y2 = max(0, x1), max(0, y1), min(w, x2), min(h, y2)
+        if x2 - x1 < 24 or y2 - y1 < 24:
+            return None
+        rgb = cv2.cvtColor(frame_bgr[y1:y2, x1:x2], cv2.COLOR_BGR2RGB)
+        t = self.transform(Image.fromarray(rgb)).unsqueeze(0).to(self.device_str)
+        with self.torch.no_grad():
+            return self.torch.softmax(self.model(t).float(), dim=1)[0].cpu().numpy()
 
     def classify_crop(self, frame_bgr: np.ndarray, bbox_xyxy: np.ndarray) -> Tuple[Optional[str], float, Optional[str]]:
         if not self.is_ready or bbox_xyxy is None:

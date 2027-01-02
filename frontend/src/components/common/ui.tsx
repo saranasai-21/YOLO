@@ -1,13 +1,26 @@
 import React, { useEffect, useState } from "react";
-import { Square, X } from "lucide-react";
+import { createPortal } from "react-dom";
+import { Square, Trash2, X } from "lucide-react";
 
 export const CancelConfirmButton: React.FC<{
   onConfirm: () => void;
   disabled?: boolean;
   label?: string;
   compact?: boolean;
-}> = ({ onConfirm, disabled = false, label = "Cancel", compact = false }) => {
+  title?: string;
+  detail?: string;
+  keepLabel?: string;
+  yesLabel?: string;
+  icon?: "stop" | "delete";
+  /** Only the bin, for narrow places such as the side panel */
+  iconOnly?: boolean;
+}> = ({
+  onConfirm, disabled = false, label = "Cancel", compact = false, title = "Cancel Processing?",
+  detail = "Are you sure you want to stop this video job? It will stop immediately and be scheduled for same-day cleanup.",
+  keepLabel = "Keep Running", yesLabel = "Yes, Cancel Now", icon = "stop", iconOnly = false,
+}) => {
   const [open, setOpen] = useState(false);
+  const Icon = icon === "delete" ? Trash2 : Square;
 
   useEffect(() => {
     if (!open) return;
@@ -26,13 +39,19 @@ export const CancelConfirmButton: React.FC<{
         type="button"
         disabled={disabled}
         onClick={() => setOpen(true)}
-        className={`inline-flex items-center gap-1.5 rounded-lg bg-rose-600 font-medium text-white transition-colors hover:bg-rose-500 disabled:opacity-40 ${pad}`}
+        aria-label={iconOnly ? label : undefined}
+        title={iconOnly ? label : undefined}
+        className={iconOnly
+          ? "shrink-0 rounded-md p-1.5 text-slate-400 transition-colors hover:bg-rose-600 hover:text-white disabled:opacity-40"
+          : `inline-flex items-center gap-1.5 rounded-lg bg-rose-600 font-medium text-white transition-colors hover:bg-rose-500 disabled:opacity-40 ${pad}`}
       >
-        <Square className="h-3 w-3" /> {label}
+        <Icon className={iconOnly ? "h-3.5 w-3.5" : "h-3 w-3"} /> {!iconOnly && label}
       </button>
 
-      {open && (
+      {open && createPortal(
         <div
+          role="dialog"
+          aria-label={title}
           className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
           onClick={() => setOpen(false)}
         >
@@ -42,9 +61,9 @@ export const CancelConfirmButton: React.FC<{
           >
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h3 className="text-sm font-semibold text-white">Cancel Processing?</h3>
+                <h3 className="text-sm font-semibold text-white">{title}</h3>
                 <p className="mt-1 text-xs leading-relaxed text-slate-400">
-                  Are you sure you want to stop this video job? It will stop immediately and be scheduled for same-day cleanup.
+                  {detail}
                 </p>
               </div>
               <button
@@ -62,7 +81,7 @@ export const CancelConfirmButton: React.FC<{
                 onClick={() => setOpen(false)}
                 className="rounded-lg border border-line bg-elev px-3.5 py-2 text-xs font-medium text-slate-200 hover:border-accent/50"
               >
-                Keep Running
+                {keepLabel}
               </button>
               <button
                 type="button"
@@ -73,11 +92,12 @@ export const CancelConfirmButton: React.FC<{
                 }}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-rose-500 disabled:opacity-40"
               >
-                <Square className="h-3 w-3 fill-current" /> Yes, Cancel Now
+                <Icon className="h-3 w-3" /> {yesLabel}
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </>
   );

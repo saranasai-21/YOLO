@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import json
 import logging
+import queue
 from pathlib import Path
 import shutil
 import subprocess
+import threading
 from typing import Any, Dict, List, Optional, Tuple
 
 import cv2
@@ -191,7 +193,9 @@ def prepare_video_for_opencv(
 
     # Always remux .dav files so Dahua mid-stream timestamp discontinuities never cut videos short!
     is_dav = video_path.suffix.lower() == ".dav"
-    if not readable or is_dav:
+    if is_dav and readable and not has_ffmpeg():
+        logger.warning("ffmpeg is not installed: reading '%s' directly. Installing ffmpeg makes .dav reading safer.", video_path.name)
+    elif not readable or is_dav:
         video_path = convert_to_mp4(video_path, cache_dir, default_fps=default_fps)
         readable, fps, total_frames, w, h, err_reason = probe_video_cv2(video_path, default_fps=default_fps)
         converted = True
@@ -236,6 +240,81 @@ def is_frame_valid(frame: Optional[np.ndarray]) -> bool:
     if frame.ndim != 3 or frame.shape[0] < 16 or frame.shape[1] < 16:
         return False
     return True
+
+
+class PrefetchCapture:
+    """cv2.VideoCapture that decodes ahead in a second thread. Same frames in the same order."""
+
+    def __init__(self, path: str, ahead: int = 16) -> None:
+        self._path, self._cap, self._ahead = path, cv2.VideoCapture(path), ahead
+        self._q: "queue.Queue[Tuple[bool, Any]]" = queue.Queue(ahead)
+        self._stop, self._thread = threading.Event(), None
+
+    def isOpened(self) -> bool:
+        return self._cap.isOpened()
+
+    def _run(self, q: Any, stop: threading.Event) -> None:
+        while not stop.is_set():
+            try:
+                item = self._cap.read()
+            except Exception:
+                item = (False, None)
+            while not stop.is_set():
+                try:
+                    q.put(item, timeout=0.1)
+                    break
+                except queue.Full:
+                    continue
+
+    def _halt(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join()
+        self._thread, self._q, self._stop = None, queue.Queue(self._ahead), threading.Event()
+
+    def read(self) -> Tuple[bool, Any]:
+        if self._thread is None:
+            self._thread = threading.Thread(target=self._run, args=(self._q, self._stop), daemon=True)
+            self._thread.start()
+        return self._q.get()
+
+    def set(self, prop: int, value: float) -> bool:
+        self._halt()
+        return self._cap.set(prop, value)
+
+    def skip(self, n: int, stop: Optional[threading.Event] = None, tell: Any = None) -> bool:
+        """Go to picture n by reading over the ones before it. Jumping there lands on another picture in
+        recordings with small time gaps, and then vehicles are counted twice or lost. False = not possible."""
+        self._halt()
+        self._cap.release()
+        self._cap = cv2.VideoCapture(self._path)
+        for i in range(n):
+            if i % 500 == 0:
+                if stop is not None and stop.is_set():
+                    return True
+                if tell is not None:
+                    tell(i / n)
+            if not self._cap.grab():
+                return False
+        return True
+
+    def release(self) -> None:
+        self._halt()
+        self._cap.release()
+
+
+def detect_visibility_mode(frame_bgr: Optional[np.ndarray]) -> str:
+    """"normal" (day), "night" or "foggy", from one picture."""
+    if not is_frame_valid(frame_bgr):
+        return "normal"
+    f = cv2.resize(frame_bgr, (480, 540), interpolation=cv2.INTER_AREA)
+    gray = cv2.cvtColor(f, cv2.COLOR_BGR2GRAY)
+    if float(np.median(gray[:200])) < 88.0:  # upper part of the picture: sky and trees, away from headlights on the road
+        return "night"
+    # Haze lifts the darkest spots everywhere, flattens contrast and washes out colour
+    dark = float(cv2.erode(f.min(axis=2), np.ones((15, 15), np.uint8)).mean())
+    sat = float(cv2.cvtColor(f, cv2.COLOR_BGR2HSV)[..., 1].mean())
+    return "foggy" if dark > 95.0 and float(gray.std()) < 42.0 and sat < 50.0 else "normal"
 
 
 def enhance_frame_for_fog_or_night(frame_bgr: np.ndarray) -> np.ndarray:

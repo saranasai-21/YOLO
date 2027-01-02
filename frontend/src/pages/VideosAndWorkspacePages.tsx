@@ -1,12 +1,13 @@
 import React, { useState } from "react";
+import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  ArrowLeftRight, ChevronDown, Download, FileSpreadsheet, FileText, Film,
+  ArrowLeftRight, ChevronDown, Download, FileSpreadsheet, Film,
   Maximize2, ShieldCheck, X,
 } from "lucide-react";
 import { api } from "../api/client";
 import type { JobRecord, VideoItem } from "../types/api";
-import { Card, EmptyState, StatusPill, ThreeBlockCounts } from "../components/common/ui";
+import { CancelConfirmButton, Card, EmptyState, StatusPill, ThreeBlockCounts } from "../components/common/ui";
 
 const CompletedRunDropdown: React.FC<{ job: JobRecord; videoName?: string }> = ({ job, videoName }) => {
   const qc = useQueryClient();
@@ -30,10 +31,14 @@ const CompletedRunDropdown: React.FC<{ job: JobRecord; videoName?: string }> = (
     },
   });
 
-  const appendMut = useMutation({
-    mutationFn: () => api.appendDaily(job.id),
-    onSuccess: (r: any) => setMsg(`Daily Data.xlsx updated: ${JSON.stringify(r)}`),
-    onError: (e: Error) => setMsg(`Daily append failed: ${e.message}`),
+  const deleteMut = useMutation({
+    mutationFn: () => api.deleteJob(job.id),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["jobs"] });
+      qc.invalidateQueries({ queryKey: ["overview"] });
+      qc.invalidateQueries({ queryKey: ["flagged-events"] });
+    },
+    onError: (e: Error) => setMsg(`Delete failed: ${e.message}`),
   });
 
   const hasThumbs = Boolean(job.has_thumb_original || job.has_thumb_detected);
@@ -95,6 +100,16 @@ const CompletedRunDropdown: React.FC<{ job: JobRecord; videoName?: string }> = (
           </button>
         </div>
 
+        <CancelConfirmButton
+          icon="delete"
+          label={deleteMut.isPending ? "Deleting..." : "Delete"}
+          disabled={deleteMut.isPending}
+          title="Delete this report?"
+          detail={`${videoName || job.id}: ${job.total_events.toLocaleString()} vehicles, their pictures, your reviews and the hourly Excel file will be removed. This cannot be undone.`}
+          keepLabel="Keep it"
+          yesLabel="Yes, delete"
+          onConfirm={() => deleteMut.mutate()}
+        />
         <button
           type="button"
           onClick={() => setOpen((o) => !o)}
@@ -146,13 +161,6 @@ const CompletedRunDropdown: React.FC<{ job: JobRecord; videoName?: string }> = (
                   <Download className="h-3.5 w-3.5" /> Download CSV
                 </a>
                 <button
-                  onClick={() => appendMut.mutate()}
-                  disabled={appendMut.isPending}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-elev px-3 py-1.5 font-medium text-slate-100 hover:border-cyanx/50"
-                >
-                  <FileText className="h-3.5 w-3.5" /> Append to Daily Data.xlsx
-                </button>
-                <button
                   onClick={() => swapMut.mutate()}
                   disabled={swapMut.isPending}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-elev px-3 py-1.5 font-medium text-slate-100 hover:border-accent/50"
@@ -180,7 +188,7 @@ const CompletedRunDropdown: React.FC<{ job: JobRecord; videoName?: string }> = (
       )}
 
       {/* Side-by-Side Enlarge Lightbox Modal */}
-      {enlargeOpen && (
+      {enlargeOpen && createPortal(
         <div
           className="fixed inset-0 z-[100] flex items-center justify-center bg-black/85 p-4 backdrop-blur-sm"
           onClick={() => setEnlargeOpen(false)}
@@ -222,7 +230,8 @@ const CompletedRunDropdown: React.FC<{ job: JobRecord; videoName?: string }> = (
               )}
             </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );

@@ -1,79 +1,135 @@
-# ATCC Indian CCTV Vehicle Intelligence Platform (v4)
+﻿# ATCC – CCTV Vehicle Counting and Classification
 
-Enterprise-grade **recorded CCTV** traffic counting, classification, axle analysis, manual review, and auditable Excel reporting platform (`Hourly Data.xlsx` + `Daily Data.xlsx`).
+Upload a recorded CCTV video. The app finds every vehicle, counts it once, sorts it into the 21 survey types, checks axles, and produces the Excel traffic survey sheet. It works on **recorded files** (`.dav`, `.mp4`, `.avi`, `.mkv`, `.mov`), not live camera streams. Videos and results stay on this computer.
 
-> **Scope note:** This platform processes **recorded CCTV video files exclusively** (`.dav`, `.mp4`, `.avi`, `.mkv`, `.mov`). It contains no RTSP or live-camera streaming features.
+## How to run
 
-## Architecture
-- **`frontend/`**: React 18 + TypeScript + Vite + Tailwind CSS + Recharts + TanStack Query + Lucide Icons (**14 backend-connected views**, dark-first enterprise control centre with optional light theme toggle).
-- **`backend/`**: FastAPI (`/api/cctv-traffic/v1/*`) + SQLAlchemy 2.x + SQLite WAL (`artifacts/db/cctv_traffic.db`) + Alembic migrations (`alembic.ini`, `backend/app/database/migrations/`) + background video-processing workers.
-- **`ml/`**:
-  - `ml/vehicle_detection/rfdetr_detector.py` — `RF-DETR Large` (Apache-2.0) wrapper with honest local RTX 3050 4 GB VRAM preflight (**never silently downsizes**).
-  - `ml/axle_detection/rfdetr_axle_detector.py` & `ml/axle_geometry/geometry.py` — separate bounding-box-first axle detector + vehicle-relative dual-tyre station clustering + temporal consensus.
-  - `ml/tracking/tracker.py` — hardened ByteTrack tracker (`HardenedVehicleTracker` & `detect_sustained_uturn`) with velocity-predicted heading-aware ID reconnection (`55px / 10f`) and EMA-smoothed sustained reversal check (wired into `backend/tracker.py` to fix the `226 / 1,102` = `20.5%` false-positive U-turn bug).
-  - `ml/dataset/truck_zip_converter.py` — read-only `Truck.zip` LabelMe auditor & YOLO exporter with strict `Axle` vs `Tandem`/`Tridem` double-count prevention.
-- **Preserved Production Baselines:**
-  - `models/uvh26_rtdetrv2/` (`iisc-aim/UVH-26` RT-DETRv2-S, Apache-2.0)
-  - `models/roadworks_classifier.pt` (21-class ConvNeXt-Tiny, BSD-3-Clause)
-  - `models/grounding_dino_tiny/` (Grounding DINO Tiny, Apache-2.0)
-- **Recovery Snapshot:** Full pre-v4 source backup at `artifacts/backups/pre_v4_source/`, SHA-256 baseline at `artifacts/backups/migration_baseline.json`, and Python freeze at `artifacts/backups/pip_freeze_pre_v4.txt`.
+1. Double-click `run_app.bat`, or in PowerShell, from this folder:
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\run_app.ps1
+   ```
+2. Open **http://127.0.0.1:8000**
+3. On **Survey days**, type a name for the survey. After it is created, give the origin and destination, or skip this to read them from the video.
+4. Choose the **Day 1 folder** and press start. The app shows the road and the counting lines once a day, for the first video. Approve them, or drag or draw them yourself. If you change nothing, it starts by itself after 1 minute.
+5. The videos of the day are counted one by one, in hour order. You can pause and go on later, also after the app was closed.
+6. When the whole day is counted, check the pictures the app was least sure about (at most 40 a day).
+7. Download the two Excel files, then do the same for Day 2 to Day 7.
 
-## Running the Platform
-### 1. Start Backend + Built React Control Centre
-Double-click `run_app.bat` or run:
+To count one single video, use **Other tools > Single video**.
+
+Press `Ctrl+C` in the PowerShell window to stop.
+
+**First-time setup on a new PC** (Python 3.13, Node 22, NVIDIA graphics card recommended). The trained models come along through [Git LFS](https://git-lfs.com), which Git for Windows already contains; do not use "Download ZIP", it leaves parts out:
 ```powershell
-cd "$env:USERPROFILE\Downloads\YOLO"
-.\run_app.ps1
+git lfs install
+git clone --recurse-submodules https://github.com/saranasai-21/YOLO.git
+cd YOLO
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+cd frontend; npm ci; npm run build; cd ..
 ```
-Open **`http://127.0.0.1:8000`** in your browser. All runtime caches, bytecode, and temporary logs are automatically cleaned on exit.
+For the graphics card, install the CUDA build of PyTorch from pytorch.org.
 
-### 2. Frontend Development / Rebuild (optional)
-```powershell
-cd "$env:USERPROFILE\Downloads\YOLO\frontend"
-npm install
-npm run build
+## How it works
+
 ```
-
-### 3. Run Automated Verification Tests
-```powershell
-cd "$env:USERPROFILE\Downloads\YOLO"
-.\.venv\Scripts\python.exe -m pytest tests/test_platform_v4.py -v
+Video -> day/night/fog check -> find vehicles -> follow each one -> count at the red line
+      -> decide vehicle type -> check axles -> your review -> Excel
 ```
 
-## 14 Integrated Views
-1. **Overview** — Genuine SQLite KPIs, 15-min area trends, category donut, axle bars, direction split, warnings
-2. **Video Library** — Upload `.dav`/`.mp4` recordings, metadata, SHA-256, disk check
-3. **Video Processing** — Recorded-file frame scrubber (`-10/-1/+1/+10`), overlay toggles, `normal`/`foggy` modes, Start/Cancel job
-4. **Camera Calibration** — Interactive HTML5 canvas on real frame to adjust 3 counting lines, OCR ROI, From/To
-5. **Detection & Tracking** — Paginated canonical deduplicated vehicle events (`unique (job_id, video_idx, track_id)`)
-6. **Axle Analysis** — Commercial/axle-applicable vehicles, snapshot evidence, temporal consensus
-7. **Manual Review** — Queue + audit-logged correction form + immutable history table
-8. **Traffic Analytics** — Category horizontal comparison + interval directional flow
-9. **Hourly & Daily Reports** — Canonical reconciliation check, Hourly Excel download, CSV download, `Append to Daily Data.xlsx`, `Swap Directions`
-10. **Dataset Management** — `Truck.zip` LabelMe deduplication stats & archived 21-class dataset coverage
-11. **Model Registry** — Checkpoints, SHA-256, licenses, statuses (`ACTIVE`/`CANDIDATE`/`VALIDATED`/`ARCHIVED`), manual promotion only
-12. **Processing Jobs** — Job history, live progress bars, swap directions, cancel
-13. **System Health** — Real CPU/RAM/disk/GPU/VRAM + **RF-DETR Large 4 GB VRAM preflight**
-14. **Settings** — Active `config.yaml` thresholds and metadata
+- **Count once:** each vehicle is followed by its movement and counted when it passes the red (middle) line. The yellow lines help to check U-turns.
+- **People on foot:** a "two-wheeler" that moves at walking pace is a person and is not counted.
+- **U-turn:** counted only when the whole turn is visible. Leaving and coming back later is not a U-turn.
+- **Day, night or foggy mode** is chosen from the first picture.
 
-## Model Weights & Dataset Placement
-Model weights (`*.pt`, `*.pth`, `*.safetensors`, totaling `~1.16 GB`) and raw datasets/recordings are intentionally excluded from Git to stay within GitHub's `100 MB` file limit and free LFS quota. Place them locally at:
+## The seven survey days
 
-| Asset | Local Path | Source |
+| You get | What is in it |
+|---|---|
+| Hourly Data | one file, one sheet for each hour, forward on top and reverse below |
+| Daily Data | one file, sheets "Day 1", "Day 2" and so on |
+
+- Both files are made from `Hourly Data.xlsx` and `Daily Data.xlsx` each time you download, so corrections are always included. The two templates are never changed.
+- The videos are read from your folder. They are not copied, changed or deleted.
+- The clock in the picture decides to which hour a vehicle belongs. It is read every 15 seconds and compared with the time in the file name. A time you set yourself in the video table is never changed.
+- **Power breaks:** short files are added to the hour they belong to, also when one file goes over the full hour or the recorder went on in the same file after the break. The sheet says how many minutes of the hour were recorded. Missing minutes are not guessed.
+- Windows does not go to sleep while a day is being counted. Keep the laptop plugged in and the lid open.
+- If one video cannot be read, the day goes on with the next one and the table shows which one failed.
+- Vehicles that were not fully clear but are over the picture limit stay as the app counted them. The page says how many there are.
+- A lorry whose axles could not be seen goes to column 19, Others.
+- Settings are under `survey:` in `config.yaml`. `reviews_per_day` is the largest number of pictures a day.
+
+## Machine learning models
+
+| Job | Model | File | Trained by us? |
+|---|---|---|---|
+| Find vehicles | RT-DETRv2-S (UVH-26, Indian traffic) | `models/uvh26_rtdetrv2/` | No, ready-made |
+| Decide vehicle type | ConvNeXt-Tiny | `models/vehicle_type_classifier_v2.pt` | Yes |
+| Decide vehicle type, night videos | ConvNeXt-Tiny | `models/vehicle_type_classifier_night.pt` | Yes |
+| Check axles | RF-DETR | `models/rfdetr_axle_best.pth` | Yes |
+| Follow vehicles | Movement matching (a method, not a trained model) | `backend/motion_tracker.py` | – |
+| Read the date and time on the video | EasyOCR | `backend/ocr_timestamp.py` | No, ready-made |
+
+### Measured results
+
+| Part | Result | Tested on |
 |---|---|---|
-| `UVH-26` RT-DETRv2-S (`307.7 MB`) | `models/uvh26_rtdetrv2/weights/RT-DETRv2-S/UVH-26-MV-RT-DETRv2-S.pth` | Auto-downloaded from Hugging Face `iisc-aim/UVH-26` (Apache-2.0) |
-| `Grounding DINO Tiny` (`657.4 MB`) | `models/grounding_dino_tiny/` | Auto-downloaded from Hugging Face `IDEA-Research/grounding-dino-tiny` (Apache-2.0) |
-| `RF-DETR Small` Axle Detector (`121.6 MB`) | `models/rfdetr_axle_best.pth` | Train via `python -m ml.training.train_rfdetr_axle` (metrics & confusion matrix tracked in `models/`) |
-| 21-Class ConvNeXt-Tiny (`106.3 MB`) | `models/roadworks_classifier.pt` | Train via `scripts/train_dataset_21.py` |
-| Axle COCO Dataset (`500 MB`) | `data/truck_axle_coco/` | Generate via `python -m ml.dataset.prepare_truck_coco` from `Downloads\Truck` |
+| Vehicle finder | found 96.1% of vehicles | 1,000 test images |
+| Vehicle type | 98.4% correct | held-back part of our own daytime recordings, labelled by eye |
+| Axles | 96.7% exact | 92 test images |
+| Counting at night | 233 of 250 vehicles found, 10 wrong extra counts | two 5-minute parts of one night video, counted by eye; the counter was tuned on these parts |
+| Counting at night, new part | 115 of 120 vehicles found, 2 wrong extra counts | minutes 20-25 of the same night video, counted by eye; not used for tuning, except that the last fix for walkers came from it |
+| Vehicle type at night | 97.2% right (88.8% before the night model) | 286 pictures from minutes 20-32 of the same night video, types read by eye |
 
-To publish trained weights as a GitHub Release attachment instead of LFS:
-```powershell
-gh release create v4.0-weights models/rfdetr_axle_best.pth models/roadworks_classifier.pt --title "Trained Weights v4.0" --notes "ATCC axle & vehicle classifier checkpoints"
-```
+These are separate scores for each part, not one score for the whole app. Night video is less accurate because of headlight glare and blur, so review night results. Fog mode has not been tested on real fog video.
 
-## Known Limitations (Honest Status)
-- **Local GPU VRAM:** NVIDIA RTX 3050 Laptop GPU (`4.0 GB` VRAM) is below the recommended `8–12 GB+` VRAM for full-resolution `RF-DETR Large` inference/training. Use a cloud NVIDIA GPU for `RF-DETR Large` training or explicitly approve any architecture change.
-- **Auxiliary Dataset Licensing:** Verify original `Truck.zip` Image Dataset license terms prior to commercial deployment.
-- **Historical 21-Class ConvNeXt-Tiny Metrics:** Test accuracy `63.93%` (`n=122`); `6/21` truck/axle classes scored `< 0.50` F1 and require additional labelled CCTV samples before confirmation without human review.
-- **No Fabricated Accuracy:** Existing `run_0e69a67a29` counts (`1,102` vehicles) were produced by the legacy tracker (`226` flagged U-turns) before the `ml/tracking/tracker.py` hardening; re-running footage with the updated tracker is required to measure the updated U-turn rate.
+## Tech stack
+
+| Part | Used |
+|---|---|
+| Machine learning | Python, PyTorch, Torchvision, RF-DETR, Supervision, Trackers |
+| Video and images | OpenCV, NumPy, Pillow |
+| Server | FastAPI, Uvicorn |
+| Database | SQLite, SQLAlchemy, Alembic |
+| Website | React 18, TypeScript, Vite, Tailwind CSS, Recharts, TanStack Query |
+| Excel | openpyxl, pandas |
+| Tests | pytest |
+
+## What each file is for
+
+| File or folder | Use |
+|---|---|
+| `run_app.bat`, `run_app.ps1` | Start the app |
+| `config.yaml` | All settings: thresholds, counting lines, vehicle types |
+| `requirements.txt` | Python packages |
+| `Hourly Data.xlsx`, `Daily Data.xlsx` | Excel templates |
+| **`backend/`** | **The server and video processing** |
+| `backend/main.py` | Starts the server |
+| `backend/pipeline.py` | Runs a video from start to finish |
+| `backend/detector.py` | Finds vehicles |
+| `backend/motion_tracker.py` | Follows each vehicle by its movement, also behind headlight glare |
+| `backend/counting_tracker.py` | Counts each vehicle once at the red line, leaves out people on foot, checks U-turns |
+| `backend/tracker.py` | Simpler tracking, used only while the road is being found |
+| `backend/commercial_classifier.py` | Runs the vehicle type model |
+| `backend/type_decision.py` | Final vehicle type; removes people on foot |
+| `backend/wheel_detector.py` | Checks wheels and axles |
+| `backend/video_utils.py` | Reads video; day/night/fog check |
+| `backend/ocr_timestamp.py` | Reads date and time from the picture |
+| `backend/auto_setup.py` | Finds the road and places the counting lines |
+| `backend/survey_days.py` | Runs a day folder video by video; picks the pictures to check |
+| `backend/survey_workbooks.py` | Makes the hourly and daily Excel files of a survey |
+| `backend/line_approval.py` | Shows the counting lines and waits for your approval |
+| `backend/exporter.py` | Writes the Excel sheet of a single video |
+| `backend/preflight.py` | Checks before a run starts |
+| `backend/app/api/v1.py` | Links the website to the server |
+| `backend/app/api/surveys.py` | Links the survey pages to the server |
+| `backend/app/database/` | Database tables |
+| **`frontend/`** | **The website** (`src/` is code, `dist/` is the built version) |
+| `models/` | Trained model files (about 640 MB, stored with Git LFS); sources and licences in `models/README.md` |
+| `ml/` | Training, data preparation and accuracy checks; some parts are also used by the app |
+| `scripts/` | Helper tools |
+| `tests/` | Automatic tests |
+| `outputs/` | Results and vehicle pictures |
+| `artifacts/db/` | The saved database |
+
+Run the tests with `.\.venv\Scripts\python.exe -m pytest tests -q`.

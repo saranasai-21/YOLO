@@ -18,9 +18,12 @@ from typing import Any, Dict, List
 from ml.dataset.truck_zip_converter import _shape_to_xyxy, deduplicate_axle_annotations
 
 
+ROOT = Path(__file__).resolve().parents[2]
+
+
 def prepare_truck_coco_dataset(
-    source_dir: str | Path = r"C:\Users\Sarana Sai Bagadi\Downloads\Truck",
-    output_dir: str | Path = r"C:\Users\Sarana Sai Bagadi\Downloads\YOLO\data\truck_axle_coco",
+    source_dir: str | Path = ROOT / "data" / "raw" / "zenodo_trucks" / "real",
+    output_dir: str | Path = ROOT / "data" / "truck_axle_coco",
     train_ratio: float = 0.70,
     val_ratio: float = 0.15,
     seed: int = 42,
@@ -63,7 +66,7 @@ def prepare_truck_coco_dataset(
         (out / sp).mkdir(parents=True, exist_ok=True)
         coco[sp] = {
             "info": {"description": "Truck Axle Detection (deduplicated LabelMe, grouped clip split)"},
-            "licenses": [{"id": 1, "name": "Verify original Truck Image Dataset license"}],
+            "licenses": [{"id": 1, "name": "CC BY 4.0 - Marcomini & Cunha, doi:10.5281/zenodo.17128113"}],
             "categories": [{"id": 1, "name": "axle", "supercategory": "wheel_assembly"}],
             "images": [],
             "annotations": [],

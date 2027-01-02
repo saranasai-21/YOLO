@@ -1,11 +1,14 @@
-import React, { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import React, { useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  AlertTriangle, Box, Cpu, Database,
+  AlertTriangle, Box, CalendarDays, ChevronDown, Cpu, Database,
   FileSpreadsheet, Film, LayoutDashboard, ListVideo, Menu, Moon,
   RefreshCw, RotateCcw, Settings, Sun, Truck, Video, X,
 } from "lucide-react";
 import { api } from "../api/client";
+import { CancelConfirmButton } from "../components/common/ui";
+import { ErrorLine } from "../components/common/survey";
+import { SurveyPage } from "../pages/SurveyPage";
 import { OverviewPage } from "../pages/OverviewPage";
 import { LiveProcessingPage } from "../pages/LiveProcessingPage";
 import { FlaggedReviewPage } from "../pages/FlaggedReviewPage";
@@ -14,33 +17,49 @@ import { ReportsPage } from "../pages/ReviewAndReportsPages";
 import { DatasetsPage, JobsPage, ModelsPage, SettingsPage, SystemHealthPage } from "../pages/OpsAndSystemPages";
 
 const NAV_ITEMS = [
-  { id: "overview", label: "Overview", icon: LayoutDashboard, group: "Core" },
-  { id: "live", label: "Video Processing", icon: Film, group: "Core" },
-  { id: "videos", label: "Video Library", icon: ListVideo, group: "Core" },
-  { id: "review", label: "Review Required", icon: AlertTriangle, group: "Verification" },
-  { id: "uturns", label: "U-Turns Flagged", icon: RotateCcw, group: "Verification" },
-  { id: "reports", label: "Hourly & Daily Reports", icon: FileSpreadsheet, group: "Reporting" },
-  { id: "datasets", label: "Dataset Management", icon: Database, group: "MLOps" },
-  { id: "models", label: "Model Registry", icon: Box, group: "MLOps" },
-  { id: "jobs", label: "Processing Jobs", icon: Video, group: "MLOps" },
-  { id: "health", label: "System Health", icon: Cpu, group: "System" },
-  { id: "settings", label: "Settings", icon: Settings, group: "System" },
+  { id: "survey", label: "Survey days", icon: CalendarDays, group: "Main" },
+  { id: "overview", label: "Single video", icon: LayoutDashboard, group: "More" },
+  { id: "live", label: "Live view", icon: Film, group: "More" },
+  { id: "review", label: "Review (single video)", icon: AlertTriangle, group: "More" },
+  { id: "axles", label: "Axles (single video)", icon: Truck, group: "More" },
+  { id: "uturns", label: "U-turns (single video)", icon: RotateCcw, group: "More" },
+  { id: "reports", label: "Excel (single video)", icon: FileSpreadsheet, group: "More" },
+  { id: "videos", label: "Video list", icon: ListVideo, group: "More" },
+  { id: "jobs", label: "Processing list", icon: Video, group: "More" },
+  { id: "datasets", label: "Datasets", icon: Database, group: "More" },
+  { id: "models", label: "Models", icon: Box, group: "More" },
+  { id: "health", label: "Computer health", icon: Cpu, group: "More" },
+  { id: "settings", label: "Settings", icon: Settings, group: "More" },
 ];
 
 export default function App() {
-  const [page, setPage] = useState("overview");
+  const [page, setPage] = useState("survey");
   const [selectedJobId, setSelectedJobId] = useState<string | undefined>(undefined);
   const [overviewHasActiveSessionRun, setOverviewHasActiveSessionRun] = useState(false);
   const [liveJobId, setLiveJobId] = useState<string | null>(null);
   const [lightMode, setLightMode] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+
+  const qc = useQueryClient();
+  const [surveyHome, setSurveyHome] = useState(0);  // a click on a survey name always opens its list of days
+  const [chosenSurvey, setSurveyId] = useState<number | null>(() => Number(localStorage.getItem("survey")) || null);
+  const surveys = useQuery({ queryKey: ["surveys"], queryFn: api.surveys }).data ?? [];
+  const surveyId = surveys.some((s) => s.id === chosenSurvey) ? chosenSurvey : surveys[0]?.id ?? null;
+  useEffect(() => { if (surveyId) localStorage.setItem("survey", String(surveyId)); }, [surveyId]);
+  const removeSurvey = useMutation({
+    mutationFn: (id: number) => api.deleteSurvey(id),
+    onSettled: () => { qc.invalidateQueries({ queryKey: ["surveys"] }); qc.invalidateQueries({ queryKey: ["survey"] }); },
+  });
 
   const overviewQ = useQuery({
     queryKey: ["overview", selectedJobId],
     queryFn: () => api.overview(selectedJobId),
+    enabled: page !== "survey",
   });
 
-  const activeJobId = selectedJobId || overviewQ.data?.active_job?.id;
+  const selectedGone = Boolean(selectedJobId && overviewQ.data && overviewQ.data.active_job?.id !== selectedJobId && !overviewQ.data.available_jobs.some((j) => j.id === selectedJobId));
+  const activeJobId = (selectedGone ? undefined : selectedJobId) || overviewQ.data?.active_job?.id;
   const currentMeta = NAV_ITEMS.find((n) => n.id === page) || NAV_ITEMS[0];
 
   const handleNav = (id: string) => {
@@ -68,17 +87,21 @@ export default function App() {
             </div>
             <div>
               <div className="text-sm font-bold leading-tight text-white">ATCC Control</div>
-              <div className="text-[10px] tracking-wide text-slate-400">Recorded CCTV Platform</div>
+              <div className="text-[11px] text-slate-400">Vehicle count from CCTV</div>
             </div>
           </div>
           <button className="text-slate-400 lg:hidden" onClick={() => setDrawerOpen(false)}><X className="h-4 w-4" /></button>
         </div>
 
         <nav className="flex-1 space-y-4 overflow-y-auto px-2.5 py-3">
-          {["Core", "Verification", "Reporting", "MLOps", "System"].map((grp) => (
+          {["Main", "More"].map((grp) => (
             <div key={grp}>
-              <div className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">{grp}</div>
-              <div className="space-y-0.5">
+              {grp === "More" && (
+                <button onClick={() => setMoreOpen((o) => !o)} aria-expanded={moreOpen} className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs text-slate-400 hover:text-slate-100">
+                  Other tools <ChevronDown className={`h-3.5 w-3.5 transition-transform ${moreOpen ? "rotate-180" : ""}`} />
+                </button>
+              )}
+              <div className={`space-y-0.5 ${grp === "More" && !moreOpen ? "hidden" : ""}`}>
                 {NAV_ITEMS.filter((i) => i.group === grp).map((item) => {
                   const Icon = item.icon;
                   const active = page === item.id;
@@ -96,19 +119,32 @@ export default function App() {
                   );
                 })}
               </div>
+              {grp === "Main" && surveys.length > 0 && (
+                <ul className="ml-4 mt-1 space-y-0.5 border-l border-line pl-2" aria-label="Your surveys">
+                  {surveys.map((s) => {
+                    const open = page === "survey" && s.id === surveyId;
+                    return (
+                      <li key={s.id} className={`flex items-center rounded-lg ${open ? "bg-elev" : "hover:bg-elev"}`}>
+                        <button
+                          onClick={() => { sessionStorage.removeItem("day"); setSurveyHome((n) => n + 1); setSurveyId(s.id); handleNav("survey"); }} title={s.name} aria-current={open ? "page" : undefined}
+                          className={`min-w-0 flex-1 truncate px-2.5 py-1.5 text-left text-xs ${open ? "font-medium text-white" : "text-slate-300"}`}
+                        >
+                          {s.name}
+                        </button>
+                        <CancelConfirmButton
+                          iconOnly icon="delete" label={`Delete ${s.name}`} title={`Delete ${s.name}?`} keepLabel="Keep it" yesLabel="Yes, delete" disabled={removeSurvey.isPending}
+                          detail="All days, counts and checked pictures of this survey are deleted. Your video files stay where they are." onConfirm={() => removeSurvey.mutate(s.id)}
+                        />
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+              {grp === "Main" && <ErrorLine error={removeSurvey.error} />}
             </div>
           ))}
         </nav>
 
-        <div className="border-t border-line p-3 text-[11px]">
-          <div className="rounded-lg border border-line bg-shell/80 p-2.5">
-            <div className="flex items-center gap-2 font-medium text-emerald-300">
-              <span className="h-2 w-2 rounded-full bg-emerald-400" />
-              SQLite WAL Connected
-            </div>
-            <div className="mt-1 text-slate-500">Mode: Recorded CCTV Only</div>
-          </div>
-        </div>
       </aside>
 
       {/* Main Content Shell */}
@@ -120,13 +156,13 @@ export default function App() {
             </button>
             <div>
               <h1 className="text-sm font-semibold text-white">
-                {page === "live" ? "Live Video Processing" : currentMeta.label}
+                {currentMeta.label}
               </h1>
             </div>
           </div>
 
           <div className="flex items-center gap-2 text-xs">
-            {overviewQ.data && overviewQ.data.available_jobs.length > 0 && (
+            {page !== "survey" && overviewQ.data && overviewQ.data.available_jobs.length > 0 && (
               <select
                 value={activeJobId || ""}
                 onChange={(e) => {
@@ -142,13 +178,13 @@ export default function App() {
                 ))}
               </select>
             )}
-            <button
+            {page !== "survey" && <button
               onClick={() => overviewQ.refetch()}
               title="Refresh active run"
               className="rounded-lg border border-line bg-panel p-1.5 text-slate-300 hover:border-accent/50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${overviewQ.isFetching ? "animate-spin" : ""}`} />
-            </button>
+            </button>}
             <button
               onClick={() => setLightMode((m) => !m)}
               title="Toggle light/dark theme"
@@ -165,6 +201,7 @@ export default function App() {
               API Error: {(overviewQ.error as Error).message}
             </div>
           )}
+          {page === "survey" && <SurveyPage key={surveyHome} surveyId={surveyId} onSurvey={setSurveyId} />}
           {page === "overview" && (
             <OverviewPage
               data={overviewQ.data}
@@ -195,6 +232,15 @@ export default function App() {
               jobId={activeJobId}
               job={overviewQ.data?.active_job || undefined}
               mode="review"
+              key="review"
+            />
+          )}
+          {page === "axles" && (
+            <FlaggedReviewPage
+              key="axles"
+              jobId={activeJobId}
+              job={overviewQ.data?.active_job || undefined}
+              mode="axles"
             />
           )}
           {page === "uturns" && (
@@ -202,6 +248,7 @@ export default function App() {
               jobId={activeJobId}
               job={overviewQ.data?.active_job || undefined}
               mode="uturns"
+              key="uturns"
             />
           )}
           {page === "reports" && <ReportsPage jobId={activeJobId} />}

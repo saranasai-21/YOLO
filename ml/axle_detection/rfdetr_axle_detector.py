@@ -29,8 +29,8 @@ class RFDETRAxleDetector:
                 "No fine-tuned RF-DETR axle checkpoint found yet. "
                 "Export Truck.zip with `ml/dataset/truck_zip_converter.py`, train on cloud GPU, and register it in Model Registry."
             )
-        from rfdetr import RFDETRBase  # type: ignore[import-not-found]
-        self._model = RFDETRBase(pretrain_weights=str(self.weights_path))
+        from rfdetr import RFDETRSmall  # type: ignore[import-not-found]
+        self._model = RFDETRSmall(pretrain_weights=str(self.weights_path))
 
     def detect_axles_in_crop(self, crop_bgr: np.ndarray) -> Dict[str, Any]:
         if self._model is None:

@@ -169,4 +169,4 @@ def test_v1_api_endpoints_and_reconciliation() -> None:
 
             evs = client.get(f"/api/cctv-traffic/v1/events?job_id={jid}&page_size=5")
             assert evs.status_code == 200
-            assert evs.json()["total"] == active["total_events"]
+            assert evs.json()["total"] == active["total_events"] + ov_j["kpis"]["rejected"]  # totals leave out rejected ones

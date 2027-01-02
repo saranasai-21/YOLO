@@ -2,18 +2,33 @@ import React, { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Activity, AlertTriangle, ArrowLeftRight, CheckCircle2, Download,
-  FileSpreadsheet, FileText, HelpCircle, Layers, Maximize2, Play, RotateCcw,
-  ShieldAlert, Truck, Upload, Video,
+  FileSpreadsheet, HelpCircle, Layers, Maximize2, Play, RotateCcw,
+  ShieldAlert, Timer, Truck, Upload, Video,
 } from "lucide-react";
 import {
-  Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart,
+  Bar, BarChart, CartesianGrid, Cell, Pie, PieChart,
   ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
 import { api } from "../api/client";
-import type { JobRecord, OverviewResponse } from "../types/api";
+import { LineApproval } from "../components/LineApproval";
+import { TrafficTimeline } from "../components/TrafficTimeline";
+import type { JobRecord, OverviewResponse, Timeline } from "../types/api";
 import { CancelConfirmButton, Card, EmptyState, KpiCard, StatusPill, ThreeBlockCounts } from "../components/common/ui";
 
 const COLORS = ["#7c5cff", "#22d3ee", "#10b981", "#f59e0b", "#ec4899", "#6366f1", "#14b8a6", "#f97316"];
+
+type VisMode = "auto" | "normal" | "night" | "foggy";
+
+interface LiveCounts {
+  total: number; forward_total: number; reverse_total: number; uturns: number;
+  direction_from: string; direction_to: string; by_total: Record<string, number>; timeline?: Timeline; processing_seconds?: number;
+}
+
+const duration = (sec?: number) => {
+  if (!sec) return "–";
+  const s = Math.round(sec), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+  return h ? `${h}h ${m}m` : m ? `${m}m ${s % 60}s` : `${s}s`;
+};
 
 interface Props {
   data?: OverviewResponse;
@@ -27,7 +42,7 @@ interface Props {
 export const OverviewPage: React.FC<Props> = ({ data, loading, showOutput, onNavigate, onJobStarted, onOpenLive }) => {
   const qc = useQueryClient();
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [visMode, setVisMode] = useState<"normal" | "foggy">("normal");
+  const [visMode, setVisMode] = useState<VisMode>("auto");
   const [dirFrom, setDirFrom] = useState("");
   const [dirTo, setDirTo] = useState("");
   const [manualStart, setManualStart] = useState("");
@@ -64,6 +79,7 @@ export const OverviewPage: React.FC<Props> = ({ data, loading, showOutput, onNav
       const fd = new FormData();
       fd.append("video_id", String(up.id));
       fd.append("visibility_mode", visMode);
+      fd.append("ask_lines", "true");
       fd.append("direction_from", dirFrom.trim());
       fd.append("direction_to", dirTo.trim());
       if (manualStart.trim()) fd.append("manual_start_dt", manualStart.trim());
@@ -83,7 +99,25 @@ export const OverviewPage: React.FC<Props> = ({ data, loading, showOutput, onNav
     onSuccess: () => qc.invalidateQueries({ queryKey: ["jobs"] }),
   });
 
+  // Between upload and counting: the road is found, then the user checks it
+  const { data: setup } = useQuery({
+    queryKey: ["line-setup", runningJob?.id],
+    queryFn: () => api.lineSetup(runningJob!.id),
+    enabled: Boolean(runningJob),
+    refetchInterval: (q) => (q.state.data?.stage === "counting" ? false : 1000),
+  });
+  const preparing = Boolean(runningJob) && setup?.stage !== "counting";
+
   const activeJob = data?.active_job;
+  // While a video is processing nothing is saved yet, so the cards read the live counts instead
+  const isLive = Boolean(runningJob && activeJob?.id === runningJob.id);
+  const { data: liveRaw } = useQuery({
+    queryKey: ["live-counts-overview", runningJob?.id],
+    queryFn: () => api.liveCounts(runningJob!.id),
+    enabled: isLive,
+    refetchInterval: 1500,
+  });
+  const live = isLive && liveRaw ? (liveRaw as unknown as LiveCounts) : undefined;
   const { data: rec } = useQuery({
     queryKey: ["reconcile", activeJob?.id],
     queryFn: () => api.reconcile(activeJob!.id),
@@ -96,12 +130,6 @@ export const OverviewPage: React.FC<Props> = ({ data, loading, showOutput, onNav
       qc.invalidateQueries({ queryKey: ["overview"] });
       qc.invalidateQueries({ queryKey: ["jobs"] });
     },
-  });
-
-  const appendMut = useMutation({
-    mutationFn: () => api.appendDaily(activeJob!.id),
-    onSuccess: (r: any) => setReportMsg(`Daily Data.xlsx updated: ${JSON.stringify(r)}`),
-    onError: (e: Error) => setReportMsg(`Daily append failed: ${e.message}`),
   });
 
   const renderUploadPanel = () => (
@@ -145,9 +173,11 @@ export const OverviewPage: React.FC<Props> = ({ data, loading, showOutput, onNav
           </div>
           <div>
             <label className="mb-1 block text-slate-400">Visibility</label>
-            <select value={visMode} onChange={(e) => setVisMode(e.target.value as "normal" | "foggy")} className="w-full rounded-lg border border-line bg-shell px-2.5 py-2 text-slate-100">
-              <option value="normal">Normal</option>
-              <option value="foggy">Foggy / Night</option>
+            <select value={visMode} onChange={(e) => setVisMode(e.target.value as VisMode)} className="w-full rounded-lg border border-line bg-shell px-2.5 py-2 text-slate-100">
+              <option value="auto">Automatic</option>
+              <option value="normal">Day</option>
+              <option value="night">Night</option>
+              <option value="foggy">Foggy</option>
             </select>
           </div>
           <div>
@@ -175,8 +205,22 @@ export const OverviewPage: React.FC<Props> = ({ data, loading, showOutput, onNav
         </div>
       </div>
 
+      {/* Step 1: find the road. Step 2: the user checks it. Then counting starts. */}
+      {runningJob && preparing && (
+        <div className="mt-4">
+          {setup?.stage === "waiting" && setup.lines ? (
+            <LineApproval key={runningJob.id} jobId={runningJob.id} setup={setup} onDone={() => { qc.invalidateQueries({ queryKey: ["line-setup"] }); qc.invalidateQueries({ queryKey: ["jobs"] }); }} />
+          ) : (
+            <div role="status" className="flex items-center gap-3 rounded-lg border border-line bg-shell/80 p-4 text-sm text-slate-200">
+              <span className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-accent border-t-transparent" />
+              <span>Looking for the road and where to put the counting lines. You can check them here before counting starts.</span>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Live Processing Progress & Preview */}
-      {runningJob && (
+      {runningJob && !preparing && (
         <div className="mt-4 grid grid-cols-1 gap-3 rounded-lg border border-cyanx/30 bg-shell/80 p-3 md:grid-cols-12">
           <div className="space-y-2 md:col-span-7">
             <div className="flex items-center justify-between text-xs">
@@ -209,6 +253,8 @@ export const OverviewPage: React.FC<Props> = ({ data, loading, showOutput, onNav
   );
 
   const canShowOutput = showOutput || Boolean(runningJob);
+
+  if (preparing) return <div className="space-y-4">{renderUploadPanel()}</div>;
 
   if (!canShowOutput) {
     return (
@@ -249,7 +295,22 @@ export const OverviewPage: React.FC<Props> = ({ data, loading, showOutput, onNav
     );
   }
 
-  const { kpis, category_distribution, axle_distribution, direction_distribution, interval_trends, warnings } = data;
+  const { axle_distribution, warnings } = data;
+  const kpis = live
+    ? { ...data.kpis, total_vehicles: live.total, forward: live.forward_total, reverse: live.reverse_total, uturns: live.uturns }
+    : data.kpis;
+  const category_distribution = live
+    ? Object.entries(live.by_total ?? {}).map(([name, value]) => ({ name, value }))
+    : data.category_distribution;
+  const dirFromName = live?.direction_from ?? activeJob.direction_from;
+  const dirToName = live?.direction_to ?? activeJob.direction_to;
+  const direction_distribution = live
+    ? [
+        { name: `${dirFromName} → ${dirToName}`, value: live.forward_total },
+        { name: `${dirToName} → ${dirFromName}`, value: live.reverse_total },
+      ]
+    : data.direction_distribution;
+  const AFTER = "Ready when the video finishes";
   const topCats = category_distribution.slice(0, 7);
   const otherSum = category_distribution.slice(7).reduce((s, x) => s + x.value, 0);
   const pieData = otherSum > 0 ? [...topCats, { name: "Other classes", value: otherSum }] : topCats;
@@ -261,48 +322,24 @@ export const OverviewPage: React.FC<Props> = ({ data, loading, showOutput, onNav
       {renderUploadPanel()}
 
       {/* Top KPI Row */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-6">
-        <KpiCard label="Total Vehicles" value={kpis.total_vehicles.toLocaleString()} sub={`${activeJob.direction_from} → ${activeJob.direction_to} & ${activeJob.direction_to} → ${activeJob.direction_from}`} icon={<Activity className="h-4 w-4" />} color="text-accent" />
-        <KpiCard label="Confirmed" value={kpis.confirmed.toLocaleString()} sub={`${((kpis.confirmed / Math.max(kpis.total_vehicles, 1)) * 100).toFixed(1)}% of events`} icon={<CheckCircle2 className="h-4 w-4" />} color="text-emerald-400" />
-        <button onClick={() => onNavigate("review")} className="text-left focus:outline-none">
-          <KpiCard label="Review Required" value={kpis.review_required.toLocaleString()} sub="Click to reverify frames →" icon={<AlertTriangle className="h-4 w-4" />} color="text-amber-400" />
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-7">
+        <KpiCard label="Total Vehicles" value={kpis.total_vehicles.toLocaleString()} sub={`${isLive ? "Live • " : ""}${dirFromName} → ${dirToName} & ${dirToName} → ${dirFromName}`} icon={<Activity className="h-4 w-4" />} color="text-accent" />
+        <KpiCard label="Confirmed" value={isLive ? "–" : kpis.confirmed.toLocaleString()} sub={isLive ? AFTER : `${((kpis.confirmed / Math.max(kpis.total_vehicles, 1)) * 100).toFixed(1)}% of events`} icon={<CheckCircle2 className="h-4 w-4" />} color="text-emerald-400" />
+        <button onClick={() => onNavigate("review")} className="h-full text-left focus:outline-none [&>*]:h-full">
+          <KpiCard label="Review Required" value={isLive ? "–" : kpis.review_required.toLocaleString()} sub={isLive ? AFTER : "Click to reverify frames →"} icon={<AlertTriangle className="h-4 w-4" />} color="text-amber-400" />
         </button>
-        <KpiCard label="Unknown / Rejected" value={`${kpis.unknown} / ${kpis.rejected}`} sub="Strict uncertainty policy" icon={<HelpCircle className="h-4 w-4" />} color="text-slate-300" />
-        <KpiCard label="Axle Verified" value={kpis.axle_verified.toLocaleString()} sub={`${kpis.axle_unverified} unverified trucks`} icon={<Truck className="h-4 w-4" />} color="text-cyanx" />
-        <button onClick={() => onNavigate("uturns")} className="text-left focus:outline-none">
-          <KpiCard label="U-Turns Flagged" value={kpis.uturns.toLocaleString()} sub={`${uturnPct}% • Click to inspect →`} icon={<RotateCcw className="h-4 w-4" />} color={Number(uturnPct) > 10 ? "text-rose-400" : "text-indigo-400"} />
+        <KpiCard label="Unknown / Rejected" value={isLive ? "–" : `${kpis.unknown} / ${kpis.rejected}`} sub={isLive ? AFTER : "Strict uncertainty policy"} icon={<HelpCircle className="h-4 w-4" />} color="text-slate-300" />
+        <KpiCard label="Axle Verified" value={isLive ? "–" : kpis.axle_verified.toLocaleString()} sub={isLive ? AFTER : `${kpis.axle_unverified} unverified trucks`} icon={<Truck className="h-4 w-4" />} color="text-cyanx" />
+        <button onClick={() => onNavigate("uturns")} className="h-full text-left focus:outline-none [&>*]:h-full">
+          <KpiCard label="U-Turns Flagged" value={kpis.uturns.toLocaleString()} sub={isLive ? `${uturnPct}% • Live` : `${uturnPct}% • Click to inspect →`} icon={<RotateCcw className="h-4 w-4" />} color={Number(uturnPct) > 10 ? "text-rose-400" : "text-indigo-400"} />
         </button>
+        <KpiCard label="Processing Time" value={duration(live ? live.processing_seconds : isLive ? undefined : activeJob.processing_seconds)} sub={isLive ? "Running now" : "Time taken to process this video"} icon={<Timer className="h-4 w-4" />} color="text-emerald-400" />
       </div>
 
       {/* Main Analytics Row */}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
-        <Card className="xl:col-span-8" title="15-Minute Traffic Volume Trend" subtitle={`Recorded run ${activeJob.id}`} right={<StatusPill value={activeJob.status} />}>
-          {interval_trends.length === 0 ? (
-            <EmptyState title="No interval records" detail="Run contains no timestamped vehicle crossing events." />
-          ) : (
-            <div className="h-64 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={interval_trends} margin={{ top: 8, right: 12, left: -12, bottom: 0 }}>
-                  <defs>
-                    <linearGradient id="gFwd" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#7c5cff" stopOpacity={0.35} />
-                      <stop offset="95%" stopColor="#7c5cff" stopOpacity={0} />
-                    </linearGradient>
-                    <linearGradient id="gRev" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#22d3ee" stopOpacity={0.28} />
-                      <stop offset="95%" stopColor="#22d3ee" stopOpacity={0} />
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid stroke="#1f2940" strokeDasharray="3 3" vertical={false} />
-                  <XAxis dataKey="interval" tick={{ fill: "#94a3b8", fontSize: 11 }} tickFormatter={(v: string) => v.slice(11) || v} />
-                  <YAxis tick={{ fill: "#94a3b8", fontSize: 11 }} />
-                  <Tooltip contentStyle={{ background: "#0f1422", border: "1px solid #1f2940", borderRadius: 8, fontSize: 12 }} />
-                  <Area type="monotone" dataKey="forward" name={activeJob.direction_from + " → " + activeJob.direction_to} stroke="#7c5cff" fill="url(#gFwd)" strokeWidth={2} />
-                  <Area type="monotone" dataKey="reverse" name={activeJob.direction_to + " → " + activeJob.direction_from} stroke="#22d3ee" fill="url(#gRev)" strokeWidth={2} />
-                </AreaChart>
-              </ResponsiveContainer>
-            </div>
-          )}
+        <Card className="xl:col-span-8" title="Traffic Over the Hour" subtitle="Select a box to see those 15 minutes on their own" right={<StatusPill value={activeJob.status} />}>
+          <TrafficTimeline key={activeJob.id} timeline={live?.timeline ?? (isLive ? undefined : data.timeline)} isLive={isLive} from={dirFromName} to={dirToName} />
         </Card>
 
         <Card
@@ -362,7 +399,7 @@ export const OverviewPage: React.FC<Props> = ({ data, loading, showOutput, onNav
 
         <Card className="xl:col-span-4" title="Axle Position Readings" subtitle="One-side positions (dual tyre = 1 axle)">
           {axle_distribution.length === 0 ? (
-            <EmptyState title="No commercial axle readings" detail="No truck/LCV axle observations recorded in this run." />
+            <EmptyState title={isLive ? "Video is being processed" : "No commercial axle readings"} detail={isLive ? "Axle readings are ready when the video finishes." : "No truck/LCV axle observations recorded in this run."} />
           ) : (
             <div className="h-44 w-full">
               <ResponsiveContainer width="100%" height="100%">
@@ -426,13 +463,6 @@ export const OverviewPage: React.FC<Props> = ({ data, loading, showOutput, onNav
             >
               <Download className="h-3.5 w-3.5" /> Download CSV
             </a>
-            <button
-              onClick={() => appendMut.mutate()}
-              disabled={appendMut.isPending}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-elev px-3 py-1.5 font-medium text-slate-100 hover:border-cyanx/50"
-            >
-              <FileText className="h-3.5 w-3.5" /> Append to Daily Data.xlsx
-            </button>
             <button
               onClick={() => swapMut.mutate()}
               disabled={swapMut.isPending}

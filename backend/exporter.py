@@ -66,6 +66,12 @@ def _tally(records: List[Dict[str, Any]], lorry_cats: set[str], unverified: str,
     return counts, unv_in_others
 
 
+def _cell(cname: str, counts: Dict[str, int]) -> int | None:
+    """Blank (not 0) for an empty toll-exempt column: nothing looked for those vehicles."""
+    n = int(counts.get(cname, 0))
+    return None if cname in TOLL_EXEMPT_COLS and n == 0 else n
+
+
 def _safe_sheet(name: str, fallback: str) -> str:
     s = re.sub(r"\s+", " ", re.sub(r"[:\\/?*\[\]]", " ", name)).strip()
     return (s or fallback)[:31]
@@ -104,67 +110,59 @@ def _dir_labels(cfg: Dict[str, Any], meta: Dict[str, Any]) -> Tuple[str, str]:
 
 
 def _fill_hourly_sheet(ws, cfg: Dict[str, Any], intervals: list, by_iv: dict, meta: dict, lorry_cats: set, unv: str, dkey: str, dlabel: str) -> None:
+    """The form of "Hourly Data.xlsx": times in column B, the 21 types in C..W, four 15-minute parts from row 11, totals in row 23."""
     sm = {**cfg.get("survey_metadata", {}), **meta.get("survey_metadata", {})}
-    ws["C2"], ws["C3"] = sm.get("project_name", ""), sm.get("location", "")
-    ws["T3"] = ", ".join(sorted({iv["date"] for iv in intervals if iv.get("date")}))
     tag = "Total - Both Directions" if dkey == "total" else ("Forward" if dkey == "forward" else "Reverse")
-    ws["C4"] = f"{dlabel} ({tag})"
-    ws["C5"] = sm.get("weather", "Fine / Cloudy / Rainy / Foggy")
+    ws["B2"] = f"Project Name: {sm.get('project_name', '')}"
+    ws["D4"], ws["D5"] = sm.get("location", ""), f"{dlabel} ({tag})"
+    ws["V4"] = ", ".join(sorted({iv["date"] for iv in intervals if iv.get("date")}))
 
-    n_slots = max(4, len(intervals))
-    total_row = 22
-    if n_slots > 4:
-        footer = {r: [(ws.cell(r, c).value, copy(ws.cell(r, c))) for c in range(1, 24)] for r in (22, 23, 24)}
-        for rng in list(ws.merged_cells.ranges):
-            if rng.min_row >= 22:
+    extra = max(0, len(intervals) - 4) * 3
+    if extra:  # more than one hour in one video: move the last rows down and add parts
+        old = list(ws.merged_cells.ranges)
+        for rng in old:
+            if rng.min_row >= 23 and rng.min_col <= 26:
                 ws.unmerge_cells(str(rng))
-        for s_idx in range(4, n_slots):
-            r0 = 10 + s_idx * 3
+        for r in range(26, 22, -1):
+            ws.row_dimensions[r + extra].height = ws.row_dimensions[r].height
+            for c in range(2, 25):
+                src, dst = ws.cell(r, c), ws.cell(r + extra, c)
+                dst.value, src.value = src.value, None
+                _copy_style(src, dst)
+        for r0 in range(23, 23 + extra, 3):
             for dr in range(3):
-                ws.row_dimensions[r0 + dr].height = ws.row_dimensions[10 + dr].height
-                for c in range(1, 24):
-                    _copy_style(ws.cell(10 + dr, c), ws.cell(r0 + dr, c))
-            for c in range(2, 24):
+                ws.row_dimensions[r0 + dr].height = ws.row_dimensions[11 + dr].height
+                for c in range(2, 25):
+                    _copy_style(ws.cell(11 + dr, c), ws.cell(r0 + dr, c))
+            for c in range(3, 24):
                 ws.merge_cells(start_row=r0, start_column=c, end_row=r0 + 2, end_column=c)
-        total_row = 22 + (n_slots - 4) * 3
-        for off, orig_r in enumerate((22, 23, 24)):
-            for c, (val, sc) in enumerate(footer[orig_r], start=1):
-                dst = ws.cell(total_row + off, c)
-                dst.value = val
-                _copy_style(sc, dst)
-        ws.merge_cells(start_row=total_row + 1, start_column=1, end_row=total_row + 1, end_column=23)
-        ws.merge_cells(start_row=total_row + 2, start_column=1, end_row=total_row + 2, end_column=23)
+        ws.print_area = f"B2:W{26 + extra}"
+    total_row = 23 + extra
 
     unv_total = 0
-    for s_idx, iv in enumerate(intervals):
-        r0 = 10 + s_idx * 3
-        ws.cell(r0, 1).value, ws.cell(r0 + 1, 1).value, ws.cell(r0 + 2, 1).value = iv["start_str"], "to", iv["end_str"]
-        recs = by_iv.get(iv["key"], []) if dkey == "total" else [r for r in by_iv.get(iv["key"], []) if str(r.get("direction", "forward")).lower() == dkey]
+    for s_idx in range(max(4, len(intervals))):
+        r0 = 11 + s_idx * 3
+        iv = intervals[s_idx] if s_idx < len(intervals) else None
+        for dr, text in enumerate((iv["start_str"], "to", iv["end_str"]) if iv else (None, None, None)):
+            ws.cell(r0 + dr, 2).value = text
+        recs = [r for r in by_iv.get(iv["key"], []) if dkey == "total" or str(r.get("direction", "forward")).lower() == dkey] if iv else []
         counts, unv_cnt = _tally(recs, lorry_cats, unv, to_survey=True)
         unv_total += unv_cnt
-        for col, cname in enumerate(SURVEY_COL_ORDER, start=2):
-            ws.cell(r0, col).value = None if cname in TOLL_EXEMPT_COLS else int(counts.get(cname, 0))
-        ws.cell(r0, 23).value = f"=SUM(B{r0}:V{r0})"
-
-    for s_idx in range(len(intervals), 4):
-        r0 = 10 + s_idx * 3
-        for col in range(2, 23):
-            ws.cell(r0, col).value = None
-        ws.cell(r0, 23).value = f"=SUM(B{r0}:V{r0})"
-
-    last_data = 10 + n_slots * 3 - 1
-    for col in range(2, 24):
+        for col, cname in enumerate(SURVEY_COL_ORDER, start=3):
+            ws.cell(r0, col).value = _cell(cname, counts) if iv else None
+    for col in range(3, 24):
         let = get_column_letter(col)
-        ws.cell(total_row, col).value = f"=SUM({let}10:{let}{last_data})"
+        ws.cell(total_row, col).value = f"=SUM({let}11:{let}{total_row - 1})"
 
-    notes = ["Toll-exempt columns (8,9,20,21) left blank (no confirmed rule/class)."]
+    notes = []
     if unv_total:
-        notes.append(f"'Others' includes {unv_total} Unverified lorry count(s).")
+        notes.append(f"'Others' includes {unv_total} lorry count(s) without an axle number.")
     if meta.get("run_status", "Complete") != "Complete":
         notes.append(f"RUN STATUS: {meta.get('run_status')} (partial).")
     if not meta.get("time_verified", True):
         notes.append("TIME UNVERIFIED: elapsed video time.")
-    ws.cell(total_row + 1, 1).value = "NOTE: " + " | ".join(notes)
+    if notes:
+        ws.cell(total_row + 5, 2).value = "NOTE: " + " | ".join(notes)
 
 
 def export_excel_report(
@@ -227,11 +225,8 @@ def export_excel_report(
             flag_s = "; ".join(flags) if flags else "OK"
             row_map = {"Date": iv["date"], "Interval Start": iv["start_str"], "Interval End": iv["end_str"], "Direction": dlabel, "Interval Status": status, "OCR Flag": flag_s}
             for c in num_cols:
-                if c in TOLL_EXEMPT_COLS:
-                    row_map[c] = ""
-                else:
-                    row_map[c] = int(counts.get(c, 0))
-                    daily_dir[(iv["date"], dlabel)][c] += row_map[c]
+                row_map[c] = _cell(c, counts)
+                daily_dir[(iv["date"], dlabel)][c] += int(counts.get(c, 0))
             ws_main.append([row_map.get(c, "") for c in cols])
             fill = FLAG_FILL if flag_s != "OK" else (PARTIAL_FILL if "Partial" in status else (EMPTY_FILL if status == "Empty" else None))
             if fill:
@@ -248,12 +243,11 @@ def export_excel_report(
     dates_seen = sorted({dk for dk, _ in daily_dir.keys()}) or [datetime.now().strftime("%Y-%m-%d")]
     for dk in dates_seen:
         for dlabel in (fwd_lbl, rev_lbl):
-            vals = ["" if c in TOLL_EXEMPT_COLS else int(daily_dir[(dk, dlabel)][c]) for c in num_cols]
+            vals = [_cell(c, daily_dir[(dk, dlabel)]) for c in num_cols]
             for c, v in zip(num_cols, vals):
-                if v != "":
-                    grand[c] += v
+                grand[c] += v or 0
             ws_sum.append([dk, dlabel, run_status] + vals)
-    ws_sum.append(["COMBINED TOTAL" if not is_partial else f"PARTIAL TOTAL ({run_status})", "Both Directions", run_status] + ["" if c in TOLL_EXEMPT_COLS else int(grand[c]) for c in num_cols])
+    ws_sum.append(["COMBINED TOTAL" if not is_partial else f"PARTIAL TOTAL ({run_status})", "Both Directions", run_status] + [_cell(c, grand) for c in num_cols])
     gt_fill = PatternFill(start_color="FCE4D6" if is_partial else "D9E1F2", end_color="FCE4D6" if is_partial else "D9E1F2", fill_type="solid")
     for ci in range(1, len(num_cols) + 4):
         cell = ws_sum.cell(ws_sum.max_row, ci)
@@ -286,7 +280,6 @@ def export_excel_report(
         ("Run Summary", "Forward Direction", "PROVISIONAL", f"{fwd_lbl}: {fwd_n} vehicles"),
         ("Run Summary", "Reverse Direction", "PROVISIONAL", f"{rev_lbl}: {rev_n} vehicles"),
         ("Run Summary", "U-Turns Counted (Once)", "INFO", f"{ut_n} vehicle(s)"),
-        ("Run Summary", "Toll Exemption", "INFO", "Left blank (no confirmed rule)"),
         ("Run Summary", "Device / Frames", "INFO", f"{meta.get('device', '')} / {meta.get('processed_frames', 0)}"),
         ("Run Summary", "Skipped / Warnings", "WARN" if (skipped or events) else "OK", f"{len(skipped)} skipped / {len(events)} log entries"),
     ]:
@@ -369,7 +362,7 @@ def update_daily_data_workbook(
             for row, dkey in ((9 + idx, "forward"), (39 + idx, "reverse")):
                 bucket = agg.get((d_str, hr, dkey), {})
                 for col, cname in enumerate(SURVEY_COL_ORDER, start=2):
-                    ws.cell(row, col).value = None if cname in TOLL_EXEMPT_COLS else int(bucket.get(cname, 0))
+                    ws.cell(row, col).value = _cell(cname, bucket)
                 ws.cell(row, 23).value = f"=SUM(B{row}:V{row})"
                 updated_blocks += 1
         for col in range(2, 24):

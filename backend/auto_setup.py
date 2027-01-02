@@ -18,6 +18,7 @@ import numpy as np
 
 from backend.detector import RTDETRv2Detector
 from backend.ocr_timestamp import TimestampOCR, parse_filename_datetime
+from backend.video_utils import PrefetchCapture
 from backend.tracker import Point, VehicleTracker, signed_distance_to_line
 
 logger = logging.getLogger(__name__)
@@ -74,27 +75,13 @@ def detect_initial_setup(
     fallback_y_ratio = float(acfg.get("fallback_line_y_ratio", 0.55))
     min_disp = float(tcfg.get("min_displacement_px", 35.0))
 
-    cap = cv2.VideoCapture(str(video_path))
+    cap = PrefetchCapture(str(video_path))
     if not cap.isOpened():
         raise ValueError(f"Could not open video for auto-setup: {video_path}")
-
-    max_frames = max(step * 4, int(round(sample_seconds * max(fps, 1.0))))
-    extended_max_frames = max(max_frames, int(round(max(sample_seconds * 2.5, 25.0) * max(fps, 1.0))))
-    sampled_frames: List[Tuple[int, np.ndarray]] = []
-    first_frame: Optional[np.ndarray] = None
-    idx = 0
-    while idx < extended_max_frames:
-        ok, frame = cap.read()
-        if not ok or frame is None:
-            break
-        if first_frame is None:
-            first_frame = frame.copy()
-        if idx % step == 0:
-            sampled_frames.append((idx, frame))
-        idx += 1
-    cap.release()
+    ok, first_frame = cap.read()
 
     if first_frame is None:
+        cap.release()
         raise ValueError(f"No readable frames in {video_path}")
 
     h, w = first_frame.shape[:2]
@@ -108,11 +95,6 @@ def detect_initial_setup(
         road_zone=None,
         min_consecutive_frames=1,
     )
-
-    # First evaluate initial sample_seconds window; extend only if traffic is sparse (e.g. night)
-    initial_cutoff = max(1, int(round(sample_seconds * max(fps, 1.0) / step)))
-    init_slice = sampled_frames[:initial_cutoff]
-    ext_slice = sampled_frames[initial_cutoff:]
 
     track_footprints: Dict[int, List[Tuple[float, float]]] = {}
 
@@ -131,23 +113,43 @@ def detect_initial_setup(
                         (float((x1 + x2) * 0.5), float((y1 + y2) * 0.5)),
                     ])
 
-    _run_sample_slice(init_slice)
-    moving_tracks = [
-        st for st in temp_tracker.tracks.values()
-        if st.displacement_px() >= min_disp and st.first_centroid and st.last_centroid
-    ]
-    if len(moving_tracks) < min_tracks and ext_slice:
-        _run_sample_slice(ext_slice)
+    # Watch until enough vehicles have driven through the whole view. On a quiet road the first seconds only
+    # show vehicles far away, and the road would then be taken for a small patch in the distance.
+    through_px = float(acfg.get("through_vehicle_ratio", 0.35)) * float(np.hypot(w, h))
+    min_through = int(acfg.get("min_through_vehicles", 2))
+    max_seconds = max(sample_seconds, float(acfg.get("max_sample_seconds", 180.0)))
+    chunk = max(1, int(round(5.0 * max(fps, 1.0) / step)))  # five seconds at a time
+    moving_tracks: List[Any] = []
+    through: List[Any] = []
+    pairs: List[Tuple[int, np.ndarray]] = [(0, first_frame)]
+    idx, more = 1, True
+    while more:
+        ok, frame = cap.read()
+        more = ok and frame is not None and idx < max_seconds * max(fps, 1.0)
+        if more and idx % step == 0:
+            pairs.append((idx, frame))
+        idx += 1
+        if len(pairs) < chunk and more:
+            continue
+        _run_sample_slice(pairs)
+        pairs = []
         moving_tracks = [
             st for st in temp_tracker.tracks.values()
             if st.displacement_px() >= min_disp and st.first_centroid and st.last_centroid
         ]
+        through = [st for st in moving_tracks if st.displacement_px() >= through_px]
+        if idx >= sample_seconds * fps and len(moving_tracks) >= min_tracks and len(through) >= min_through:
+            break
+    cap.release()
+    logger.info("Auto-setup watched %.0f s: %d moving, %d through the view", idx / max(fps, 1.0), len(moving_tracks), len(through))
 
     if len(moving_tracks) >= min_tracks:
         # 1. Build active road zone convex hull from moving vehicle footprints only (skips parked cars)
         pts: List[Tuple[float, float]] = []
         vecs: List[Tuple[float, float]] = []
-        for st in moving_tracks:
+        # Headlight glare and shaking leaves only move a little; leave them out once real trips were seen
+        trips = [st for st in moving_tracks if st.displacement_px() >= 0.5 * through_px] if len(through) >= min_through else moving_tracks
+        for st in trips:
             pts.extend(track_footprints.get(st.track_id, []))
             dx = st.last_centroid[0] - st.first_centroid[0]
             dy = st.last_centroid[1] - st.first_centroid[1]
@@ -173,6 +175,10 @@ def detect_initial_setup(
             (round(float(p[0]), 1), round(float(p[1]), 1))
             for p in cv2.convexHull(np.array(expanded, dtype=np.float32)).reshape(-1, 2)
         ]
+
+        if not through:  # only distant traffic seen: the near road is unknown, so do not cut anything off
+            mx, my = w * 0.02, h * 0.12
+            padded_hull = [(mx, my), (w - mx, my), (w - mx, h - 4.0), (mx, h - 4.0)]
 
         # 2. True road centerline axis via PCA on footprint points (much stabler than 2-point vectors)
         centered = pts_arr - center
@@ -248,6 +254,8 @@ def detect_initial_setup(
     return {
         "setup_mode": setup_mode,
         "moving_tracks_detected": len(moving_tracks),
+        "through_vehicles": len(through),
+        "watched_seconds": round(idx / max(fps, 1.0), 1),
         "road_zone": road_zone,
         "line_start": [round(line_start[0], 1), round(line_start[1], 1)],
         "line_end": [round(line_end[0], 1), round(line_end[1], 1)],

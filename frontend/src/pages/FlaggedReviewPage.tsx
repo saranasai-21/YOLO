@@ -11,8 +11,21 @@ import { Card, EmptyState, StatusPill } from "../components/common/ui";
 interface Props {
   jobId?: string;
   job?: JobRecord;
-  mode: "review" | "uturns";
+  mode: "review" | "uturns" | "axles";
 }
+
+type Filter = "all" | "uturns" | "axles" | "every";
+
+const TITLES = {
+  review: "Review Required — Check the Pictures",
+  uturns: "U-Turns Flagged — Check the Pictures",
+  axles: "Axles to Check",
+};
+
+const AXLE_CHOICES: Array<[string, string]> = [
+  ["2 axles", "2-Axle Truck"], ["3 axles", "3-Axle Truck"], ["4–6 axles", "4-6 Axle Truck"], ["7+ axles", "7+ Axle Truck"],
+  ["LCV", "LCV*"], ["Pickup / Tata Ace", "Tata Ace / Pickup"], ["Auto", "3 Wheelers"],
+];
 
 function fmtElapsed(sec: number): string {
   const s = Math.max(0, Math.round(sec || 0));
@@ -23,12 +36,14 @@ function fmtElapsed(sec: number): string {
 
 export const FlaggedReviewPage: React.FC<Props> = ({ jobId, job, mode }) => {
   const qc = useQueryClient();
-  const [filter, setFilter] = useState<"all" | "uturns" | "axles">(mode === "uturns" ? "uturns" : "all");
+  const [filter, setFilter] = useState<Filter>(mode === "review" ? "all" : mode);
   const [page, setPage] = useState(1);
   const [lightbox, setLightbox] = useState<VehicleEventItem | null>(null);
   const [statusMsg, setStatusMsg] = useState("");
+  const [chosen, setChosen] = useState<Record<number, string>>({});
+  const { data: types = [] } = useQuery({ queryKey: ["vehicle-types"], queryFn: api.vehicleTypes, staleTime: Infinity });
 
-  const effectiveFilter = mode === "uturns" ? "uturns" : filter;
+  const effectiveFilter: Filter = mode === "review" ? filter : mode;
 
   const { data, isLoading } = useQuery({
     queryKey: ["flagged-events", jobId, effectiveFilter, page],
@@ -48,13 +63,17 @@ export const FlaggedReviewPage: React.FC<Props> = ({ jobId, job, mode }) => {
     mutationFn: ({ id, payload }: { id: number; payload: Record<string, unknown> }) =>
       api.submitReview(id, payload),
     onSuccess: (_res, vars) => {
-      setStatusMsg(`Updated event #${vars.id} (${String(vars.payload.review_state || vars.payload.direction)}).`);
+      if (vars.payload.review_state === "REJECTED") setStatusMsg("");
+      else setStatusMsg(`Saved${vars.payload.vehicle_category ? ` as ${String(vars.payload.vehicle_category)}` : ""}. The Excel download includes it.`);
       qc.invalidateQueries({ queryKey: ["flagged-events"] });
       qc.invalidateQueries({ queryKey: ["overview"] });
       qc.invalidateQueries({ queryKey: ["reconcile"] });
     },
     onError: (e: Error) => setStatusMsg(`Update failed: ${e.message}`),
   });
+
+  const save = (ev: VehicleEventItem, type: string) =>
+    reviewMut.mutate({ id: ev.id, payload: { reviewer: "operator", review_state: "CONFIRMED", vehicle_category: type, reason: "Chosen from the picture" } });
 
   const dirText = (dir: string) => {
     const f = job?.direction_from || "Origin";
@@ -74,8 +93,8 @@ export const FlaggedReviewPage: React.FC<Props> = ({ jobId, job, mode }) => {
   return (
     <div className="space-y-4">
       <Card
-        title={mode === "uturns" ? "U-Turns Flagged — Frame Verification" : "Review Required — Frame Verification"}
-        subtitle={`${data?.total ?? 0} flagged vehicle(s) • Click any snapshot to enlarge, inspect timestamp & frame, and reverify`}
+        title={TITLES[mode]}
+        subtitle={`${data?.total ?? 0} vehicle(s). ${mode === "axles" ? "The app could not see the wheels clearly. Open the picture, then choose the axles." : "Click a picture to make it bigger."}`}
         right={
           mode === "review" ? (
             <div className="flex flex-wrap gap-1.5 text-xs">
@@ -83,6 +102,7 @@ export const FlaggedReviewPage: React.FC<Props> = ({ jobId, job, mode }) => {
                 ["all", "All Review Required"],
                 ["uturns", "U-Turns Only"],
                 ["axles", "Unverified Axles"],
+                ["every", "All Vehicles"],
               ] as const).map(([k, lbl]) => (
                 <button
                   key={k}
@@ -96,7 +116,7 @@ export const FlaggedReviewPage: React.FC<Props> = ({ jobId, job, mode }) => {
               ))}
             </div>
           ) : (
-            <StatusPill value={`${data?.total ?? 0} U-TURNS`} />
+            <StatusPill value={`${data?.total ?? 0} ${mode === "axles" ? "TO CHECK" : "U-TURNS"}`} />
           )
         }
       >
@@ -189,10 +209,35 @@ export const FlaggedReviewPage: React.FC<Props> = ({ jobId, job, mode }) => {
                       </div>
                     )}
 
+                    {ev.axle_status === "Unverified" && (
+                      <div>
+                        <div className="text-[11px] text-slate-400">What is it? One click saves it.</div>
+                        <div className="mt-1 flex flex-wrap gap-1">
+                          {AXLE_CHOICES.map(([label, type]) => (
+                            <button key={type} onClick={() => save(ev, type)} className="rounded-md border border-line bg-elev px-2 py-1 text-[11px] font-medium text-slate-100 hover:border-cyanx">
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    <label className="block text-[11px] text-slate-400">
+                      Vehicle type
+                      <select
+                        value={chosen[ev.id] ?? ev.vehicle_category}
+                        onChange={(e) => setChosen((c) => ({ ...c, [ev.id]: e.target.value }))}
+                        className="mt-1 w-full rounded-md border border-line bg-shell px-2 py-1.5 text-xs text-slate-100 focus:border-accent focus:outline-none"
+                      >
+                        {!types.includes(ev.vehicle_category) && <option value={ev.vehicle_category}>{ev.vehicle_category} (choose type)</option>}
+                        {types.map((t) => <option key={t} value={t}>{t}</option>)}
+                      </select>
+                    </label>
+
                     {/* Quick Reverify Actions */}
                     <div className="flex items-center gap-1.5 pt-1">
                       <button
-                        onClick={() => reviewMut.mutate({ id: ev.id, payload: { reviewer: "operator", review_state: "CONFIRMED", reason: "Reverified from snapshot" } })}
+                        onClick={() => reviewMut.mutate({ id: ev.id, payload: { reviewer: "operator", review_state: "CONFIRMED", ...(chosen[ev.id] && chosen[ev.id] !== ev.vehicle_category ? { vehicle_category: chosen[ev.id] } : {}), reason: "Reverified from snapshot" } })}
                         className="inline-flex flex-1 items-center justify-center gap-1 rounded-md bg-emerald-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-emerald-500"
                       >
                         <CheckCircle2 className="h-3 w-3" /> Confirm
@@ -259,8 +304,17 @@ export const FlaggedReviewPage: React.FC<Props> = ({ jobId, job, mode }) => {
               <img
                 src={`${api.base}/events/${lightbox.id}/snapshot`}
                 alt={`Track #${lightbox.track_id}`}
-                className="max-h-[70vh] w-full object-contain"
+                className={`${lightbox.side_pictures ? "max-h-[45vh]" : "max-h-[70vh]"} w-full object-contain`}
               />
+              {Boolean(lightbox.side_pictures) && (
+                <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {Array.from({ length: lightbox.side_pictures! }, (_, i) => (
+                    <a key={i} href={`${api.base}/events/${lightbox.id}/pictures/${i}`} target="_blank" rel="noreferrer" title="Open full size">
+                      <img src={`${api.base}/events/${lightbox.id}/pictures/${i}`} alt={`Same vehicle, picture ${i + 1}`} className="h-32 w-full object-contain" />
+                    </a>
+                  ))}
+                </div>
+              )}
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-2.5 text-xs text-slate-300">
               <span className="font-mono">

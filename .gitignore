@@ -43,7 +43,7 @@ artifacts/db/
 *.db-wal
 *.db-shm
 
-# Model weights (>100 MB exceeds GitHub limit & 1 GB free LFS quota)
+# Model weights (the four the app needs are kept with Git LFS, see the end of this file)
 *.pt
 *.pth
 *.onnx
@@ -53,8 +53,8 @@ artifacts/db/
 *.safetensors
 *.ckpt
 models/grounding_dino_tiny/
-models/uvh26_rtdetrv2/
-models/rtdetr_repo/
+models/uvh26_rtdetrv2/.cache/
+models/uvh26_rtdetrv2/_resolved_rtdetrv2_s.yaml
 runs/**/weights/last.pt
 runs/**/weights/epoch*.pt
 
@@ -71,3 +71,9 @@ runs/**/weights/epoch*.pt
 !config.yaml
 !README.md
 !MIGRATION_CHANGELOG.md
+
+# Trained models the app needs (Git LFS)
+!models/uvh26_rtdetrv2/weights/RT-DETRv2-S/UVH-26-MV-RT-DETRv2-S.pth
+!models/rfdetr_axle_best.pth
+!models/vehicle_type_classifier_v2.pt
+!models/vehicle_type_classifier_night.pt

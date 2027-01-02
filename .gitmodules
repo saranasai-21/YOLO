@@ -1,0 +1,3 @@
+[submodule "models/rtdetr_repo"]
+	path = models/rtdetr_repo
+	url = https://github.com/lyuwenyu/RT-DETR

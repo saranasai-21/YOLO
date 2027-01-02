@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Optional
 
 from sqlalchemy import (
-    Boolean, DateTime, Float, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint,
+    BigInteger, Boolean, DateTime, Float, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -186,3 +186,52 @@ class ProcessingError(Base):
     severity: Mapped[str] = mapped_column(String(24), default="WARN")
     message: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class Survey(Base):
+    """One survey place, usually 7 days of recordings from the same camera."""
+    __tablename__ = "cctv_surveys"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(160))
+    project_name: Mapped[str] = mapped_column(String(255), default="")
+    location: Mapped[str] = mapped_column(String(255), default="")
+    chainage: Mapped[str] = mapped_column(String(100), default="")
+    direction_from: Mapped[str] = mapped_column(String(120), default="")
+    direction_to: Mapped[str] = mapped_column(String(120), default="")
+    days_planned: Mapped[int] = mapped_column(Integer, default=7)
+    layout_json: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)  # road and lines the user last approved
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class SurveyDay(Base):
+    """One day folder. READY -> RUNNING (or PAUSED) -> REVIEW -> DONE"""
+    __tablename__ = "cctv_survey_days"
+    __table_args__ = (UniqueConstraint("survey_id", "day_no", name="uq_survey_day"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    survey_id: Mapped[int] = mapped_column(ForeignKey("cctv_surveys.id", ondelete="CASCADE"), index=True)
+    day_no: Mapped[int] = mapped_column(Integer)
+    folder: Mapped[str] = mapped_column(Text, default="")
+    weather: Mapped[str] = mapped_column(String(40), default="")
+    status: Mapped[str] = mapped_column(String(24), default="READY", index=True)
+    layout_json: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)   # road and lines used by all videos of the day
+    review_json: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)   # {"ids": [...], "flagged": n}
+    started_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class SurveyVideo(Base):
+    """One recording of a day. WAITING -> RUNNING -> DONE or FAILED; SKIPPED when the user leaves it out."""
+    __tablename__ = "cctv_survey_videos"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    day_id: Mapped[int] = mapped_column(ForeignKey("cctv_survey_days.id", ondelete="CASCADE"), index=True)
+    filename: Mapped[str] = mapped_column(String(255))
+    source_path: Mapped[str] = mapped_column(Text)
+    size_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
+    start_iso: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    time_source: Mapped[str] = mapped_column(String(16), default="")  # name, clock (read from the picture) or user
+    duration_sec: Mapped[float] = mapped_column(Float, default=0.0)
+    clock_json: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)  # power breaks: [[second in the file, seconds the clock jumped in all], ...]
+    status: Mapped[str] = mapped_column(String(16), default="WAITING", index=True)
+    message: Mapped[str] = mapped_column(Text, default="")
+    job_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)

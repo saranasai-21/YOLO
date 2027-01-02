@@ -124,7 +124,10 @@ def run_preflight_checks(cfg: Dict[str, Any], video_paths: List[str | Path]) -> 
         )
 
     wheel_path = resolve_path(cfg, "wheel_model_weights")
-    if wheel_path.exists():
+    axle_path = resolve_path(cfg, cfg.get("wheel_detection", {}).get("rfdetr_weights", "models/rfdetr_axle_best.pth"))
+    if axle_path.exists():
+        add_check("Lorry Wheel Weights", "ok", f"Trained axle detector found: {axle_path.name}")
+    elif wheel_path.exists():
         add_check("Lorry Wheel Weights", "ok", f"Trained wheel detector found: {wheel_path.name}")
     else:
         add_check(

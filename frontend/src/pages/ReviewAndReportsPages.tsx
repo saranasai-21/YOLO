@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  ArrowLeftRight, Download, FileSpreadsheet, FileText, ShieldCheck,
+  ArrowLeftRight, Download, FileSpreadsheet, ShieldCheck,
 } from "lucide-react";
 import { api } from "../api/client";
 import { Card, EmptyState, StatusPill, ThreeBlockCounts } from "../components/common/ui";
@@ -24,12 +24,6 @@ export const ReportsPage: React.FC<{ jobId?: string }> = ({ jobId }) => {
     },
   });
 
-  const appendMut = useMutation({
-    mutationFn: () => api.appendDaily(jobId!),
-    onSuccess: (r: any) => setActionMsg(`Daily Data.xlsx updated: ${JSON.stringify(r)}`),
-    onError: (e: Error) => setActionMsg(`Daily append failed: ${e.message}`),
-  });
-
   if (!jobId) {
     return <EmptyState title="No job selected" detail="Choose a run from the top bar to reconcile and export reports." />;
   }
@@ -37,8 +31,8 @@ export const ReportsPage: React.FC<{ jobId?: string }> = ({ jobId }) => {
   return (
     <div className="space-y-4">
       <Card
-        title="Hourly & Daily Excel / CSV Reporting"
-        subtitle="Preserves official Hourly Data.xlsx (21 bilingual categories) & Daily Data.xlsx (Forward/Reverse blocks)"
+        title="Excel and CSV of one single video"
+        subtitle="The Hourly and Daily files of a survey are on the Survey page"
         right={<StatusPill value={rec?.reconciled ? "RECONCILED" : "CHECK"} />}
       >
         {isLoading ? (
@@ -79,13 +73,6 @@ export const ReportsPage: React.FC<{ jobId?: string }> = ({ jobId }) => {
               >
                 <Download className="h-4 w-4" /> Download Canonical CSV
               </a>
-              <button
-                onClick={() => appendMut.mutate()}
-                disabled={appendMut.isPending}
-                className="inline-flex items-center gap-2 rounded-lg border border-line bg-elev px-3.5 py-2 font-medium text-slate-100 hover:border-cyanx/50"
-              >
-                <FileText className="h-4 w-4" /> Append to Daily Data.xlsx
-              </button>
               <button
                 onClick={() => swapMut.mutate()}
                 disabled={swapMut.isPending}

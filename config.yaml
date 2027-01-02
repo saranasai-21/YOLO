@@ -39,22 +39,28 @@ model:
   confidence_threshold: 0.35
   iou_threshold: 0.45
   input_size: 640
-  use_fp16_on_gpu: false
+  big_box_ratio: 0.35            # a box over more than this share of the picture...
+  big_box_min_confidence: 0.60   # ...needs this confidence, or it is empty road / headlight glare
+  use_fp16_on_gpu: true
 
 video:
-  frame_skip: 2  # Process every Nth frame (1 = every frame, 2 = 2x faster while preserving tracking)
-  visibility_mode: "normal"  # "normal" or "foggy" (dehaze + night boost)
+  frame_skip: 1  # Every frame: at night a motorbike is clearly visible in only a few of them (2 = faster, misses more)
+  visibility_mode: "auto"  # "auto" (from the first picture), "normal", "night" or "foggy" (dehaze)
   foggy_confidence_threshold: 0.24
   max_display_width: 1280
   annotated_codec: "mp4v"
   save_snapshots: true
   save_annotated_video: false  # Disabled by default to save disk space; keep reports, DB events & snapshots
-  snapshot_padding_ratio: 0.12
+  snapshot_padding_ratio: 0.6  # road shown around the vehicle in a saved picture
   jpeg_quality: 92
   default_fps_fallback: 25.0
 
 tracking:
-  tracker_type: "bytetrack"
+  tracker_type: "bytetrack"      # used only while the road is being found; counting uses backend/counting_tracker.py
+  follow_confidence: 0.20         # faint boxes used to keep following a vehicle behind glare
+  start_confidence: 0.25          # a new vehicle needs at least this
+  min_trip_share: 0.14            # a counted vehicle is followed over at least this share of the picture diagonal
+  walking_speed: 1.2              # two-wheelers slower than this (own heights per second) are people on foot
   track_thresh: 0.35
   track_buffer: 30
   match_thresh: 0.80
@@ -66,15 +72,23 @@ tracking:
   use_three_lines: true
   three_line_ratios: [0.20, 0.50, 0.80]
   enable_uturn_counting: true
+  uturn_must_be_seen: true  # only when the whole turn is visible; leaving and coming back later is not a U-turn
   uturn_min_leg_px: 45.0
   uturn_angle_deg: 135.0
   uturn_min_hits: 4
   reconnect_max_frames: 10
   reconnect_max_dist_px: 55.0
+  split_far_tracks: true          # oncoming vehicle that takes over the ID of one that left is counted too
+  merge_hidden_tracks: true       # vehicle hidden for a moment is counted once
+  merge_hidden_seconds: 2.0
+  ignore_parked_wobble: true      # parked vehicles near a line are not counted
 
 automation:
   preview_timeout_seconds: 15   # Auto-starts processing if user takes no action within N seconds (0 = manual start)
+  approval_timeout_seconds: 60  # the detected lines are shown first; counting starts by itself after this long without an answer
   sample_seconds: 10.0          # Initial video window sampled to auto-detect road, flow, line, and timestamp
+  max_sample_seconds: 180.0     # Quiet road: keep watching up to this long until vehicles drive through the whole view
+  min_through_vehicles: 2
   sample_step_frames: 5
   min_moving_tracks_for_road: 2
   road_padding_px: 95
@@ -125,9 +139,10 @@ axle_check_categories:
 # Second-stage 21-class classifier trained on Dataset/ (01_car_jeep_van .. 21_truck)
 commercial_classifier:
   enabled: true
-  weights_path: "models/roadworks_classifier.pt"
-  metrics_path: "models/roadworks_classifier_metrics.json"
-  min_confidence: 0.70
+  weights_path: "models/vehicle_type_classifier_v2.pt"
+  night_weights_path: "models/vehicle_type_classifier_night.pt"  # used only when the video is a night video
+  metrics_path: "models/vehicle_type_v2_metrics.json"
+  min_confidence: 0.50
   trigger_raw_classes:
     - "MUV"
     - "Van"
@@ -137,7 +152,39 @@ commercial_classifier:
     - "LCV"
     - "Truck"
     - "Others"
+  # Tata Magic / Iris vans go to column 10; only these detector types may be changed to it
+  special_classes: ["tata_magic"]
+  special_min_confidence: 0.50
+  special_trigger_raw_classes: ["Hatchback", "Sedan", "SUV", "MUV", "Van", "Mini-bus", "Tempo-traveller", "LCV", "Three-wheeler"]
+  # People on foot sometimes detected as two-wheelers or cycles are taken out of the count
+  reject_classes: ["not_vehicle"]
+  reject_min_confidence: 0.50          # average of 2 or more frames; real riders scored at most 0.24
+  reject_single_frame_confidence: 0.85 # when only one frame was clear enough
+  reject_trigger_raw_classes: ["Two-wheeler", "Bicycle"]
+  # In headlight glare the detector calls bikes and autos "SUV"; the type model may correct these
+  recheck_min_confidence: 0.60
+  recheck_raw_classes:
+    Hatchback: ["two_wheeler", "three_wheeler", "lcv_or_pickup"]
+    Sedan: ["two_wheeler", "three_wheeler", "lcv_or_pickup"]
+    SUV: ["two_wheeler", "three_wheeler", "lcv_or_pickup"]
+    MUV: ["two_wheeler"]
+    Van: ["two_wheeler"]
+    Three-wheeler: ["two_wheeler"]
+    Two-wheeler: ["three_wheeler"]
+  settle_seconds: 2.0
   label_mapping:
+    "car_jeep_van": "Car, Jeep & Van"
+    "two_wheeler": "2 Wheelers"
+    "three_wheeler": "3 Wheelers"
+    "minibus": "Minibus"
+    "bus": "Bus"
+    "cycle": "Cycle"
+    "lcv_or_pickup": "Tata Ace / Pickup"
+    "truck": "Lorry"
+    "tractor": "Tractor"
+    "tractor_trailer": "Tractor Trailer"
+    "others": "Others (Pl. Specify)"
+    "tata_magic": "Tata Ace / Pickup"
     "01_car_jeep_van": "Car, Jeep & Van"
     "02_two_wheelers": "2 Wheelers"
     "03_three_wheelers": "3 Wheelers"
@@ -215,6 +262,13 @@ ocr:
   preprocess_scale: 3.0
   use_clahe: true
   allowlist: "0123456789/-: "
+
+survey:
+  reviews_per_day: 40        # most pictures a person is asked to check per day (20 to 50)
+  min_doubt: 0.35            # a vehicle type this doubtful (0 = clear, 1 = no idea) may be chosen for checking
+  axle_share: 0.5            # at most this share of the pictures for lorries without an axle number...
+  uturn_share: 0.15          # ...and this share for U-turns, unless the other kinds leave room
+  clock_tolerance_seconds: 120  # a recording that starts or ends this close to a full hour counts as exactly that hour
 
 intervals:
   minutes: 15
